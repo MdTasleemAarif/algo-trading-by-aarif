@@ -11,4 +11,5 @@ COPY app ./app
 COPY migrations ./migrations
 RUN python -m compileall -q -f app
 USER trader
+RUN python -c "import app.cli; import app.platform.pg_recovery"
 CMD ["python", "-m", "app.cli", "pg-backup", "--destination", "/backups/postgres.enc"]

@@ -8,5 +8,6 @@ COPY app ./app
 COPY migrations ./migrations
 RUN python -m compileall -q -f app
 USER trader
+RUN python -c "import app.cli; import app.platform.migrations"
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -21,6 +21,16 @@ class DeploymentError(RuntimeError):
     pass
 
 
+def source_archive_member(member: tarfile.TarInfo, destination: str) -> tarfile.TarInfo:
+    """Keep safe extraction while making public source readable inside images."""
+    filtered = tarfile.data_filter(member, destination)
+    if filtered.isdir():
+        # The data filter omits directory modes, so the service's 0077 umask
+        # otherwise makes nested COPY directories unreadable to container users.
+        filtered = filtered.replace(mode=0o755)
+    return filtered
+
+
 def atomic_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=path.name + ".", dir=path.parent)
@@ -119,7 +129,7 @@ class Deployment:
                         raise DeploymentError("Unsafe Git archive member")
                     if Path(member.name).name.startswith(".env") and Path(member.name).name != ".env.example":
                         raise DeploymentError("Private environment file was committed")
-                archive.extractall(staging, filter="data")
+                archive.extractall(staging, filter=source_archive_member)
             for name, target in ((".env", self.shared / ".env"), ("certs", self.shared / "certs"), ("backups", self.shared / "backups")):
                 if (staging / name).exists() or (staging / name).is_symlink():
                     raise DeploymentError("Repository contains a reserved deployment path")

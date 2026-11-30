@@ -1,16 +1,51 @@
 from pathlib import Path
+import io
+import os
+import stat
 import sys
+import tarfile
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from auto_deploy import DeploymentError, atomic_json, read_mode, validate_config
+from auto_deploy import DeploymentError, atomic_json, read_mode, source_archive_member, validate_config
 from app.platform.contracts import TradingError
 from app.platform.migrations import migration_files
 from app.platform.store import database_binding
 
 
 class DeploymentTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "POSIX modes are checked on the Linux deployment host")
+    def test_public_source_remains_readable_under_the_private_service_umask(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive_path = root / "source.tar"
+            with tarfile.open(archive_path, "w") as archive:
+                for name in ("app", "app/platform"):
+                    member = tarfile.TarInfo(name)
+                    member.type = tarfile.DIRTYPE
+                    member.mode = 0o755
+                    archive.addfile(member)
+                member = tarfile.TarInfo("app/platform/engine.py")
+                member.mode = 0o644
+                body = b"value = 1\n"
+                member.size = len(body)
+                archive.addfile(member, io.BytesIO(body))
+            release = root / "release"
+            release.mkdir(mode=0o700)
+            previous = os.umask(0o077)
+            try:
+                private = root / "private.env"
+                private.write_text("private fixture")
+                with tarfile.open(archive_path) as archive:
+                    archive.extractall(release, filter=source_archive_member)
+            finally:
+                os.umask(previous)
+            self.assertEqual(stat.S_IMODE((release / "app/platform").stat().st_mode), 0o755)
+            self.assertEqual(stat.S_IMODE((release / "app/platform/engine.py").stat().st_mode), 0o644)
+            self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(release.stat().st_mode), 0o700)
+
     def test_live_mode_cannot_be_hidden_by_env_spacing_or_quotes(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / ".env"
