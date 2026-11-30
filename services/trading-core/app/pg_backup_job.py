@@ -13,9 +13,9 @@ if __name__=="__main__":
         raise TradingError("BACKUP_ENCRYPTION_KEY_REQUIRED")
     host=(urlparse(os.environ["DATABASE_URL"]).hostname or "").lower()
     if (host.endswith(".supabase.co") or host.endswith(".pooler.supabase.com")) and not os.getenv("BACKUP_DATABASE_URL","").strip():
-        raise TradingError("SUPABASE_DIRECT_BACKUP_DATABASE_URL_REQUIRED")
+        raise TradingError("SUPABASE_BACKUP_DATABASE_URL_REQUIRED")
     directory=Path(os.getenv("PG_BACKUP_DIRECTORY","/backups"))
     name=datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")+"-"+uuid4().hex+".pg.enc"
-    store=Store(database_url=os.environ["DATABASE_URL"])
+    store=Store(database_url=os.environ["DATABASE_URL"], initialize=False)
     result=backup_postgres(store,directory/name)
     print(json.dumps({"encrypted_backup_created":True,"filename":name,"server_major":result["metadata"]["server_major"]}),flush=True)

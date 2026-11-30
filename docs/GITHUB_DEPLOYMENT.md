@@ -1,9 +1,9 @@
 # GitHub deployment
 
 The application source repository is https://github.com/MdTasleemAarif/algo-trading-by-aarif.
-Deployment requires GitHub owner authorization, the AWS timer installation, and a
-Vercel project connected to this repository. This document describes the pipeline;
-its presence does not mean those external setup steps have finished.
+GitHub owner authorization, the AWS timer, and the Vercel GitHub connection were
+configured on 30 November 2026. The dashboard is available at
+https://algo-trading-by-aarif.vercel.app and the backend runs in PAPER mode.
 
 ## Update sequence
 
@@ -20,6 +20,11 @@ its presence does not mean those external setup steps have finished.
    remain additive; no automated database restore or deletion happens.
 6. Actions advances `deploy/production` only after AWS confirms the new revision.
    Vercel's native GitHub integration then builds the dashboard.
+
+CI also exercises native encrypted backup and empty-target restore against
+disposable databases. The backup image includes PostgreSQL 16, 17 and 18 clients
+and selects the matching major version. Restore reuses the empty target's existing
+public schema and disables live activations after recovering application records.
 
 Configure the Vercel project root as `apps/web`, its production branch as
 `deploy/production`, and its `CORE_API_URL` environment variable as the backend

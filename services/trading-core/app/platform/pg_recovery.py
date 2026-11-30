@@ -38,6 +38,20 @@ def native(command, env):
     return result
 
 
+def native_client(kind, major):
+    try:
+        major = int(major)
+    except (TypeError, ValueError):
+        raise TradingError("INVALID_POSTGRES_BACKUP_VERSION") from None
+    if not 10 <= major <= 99:
+        raise TradingError("INVALID_POSTGRES_BACKUP_VERSION")
+    override = os.getenv("PG_DUMP_BINARY" if kind == "pg_dump" else "PG_RESTORE_BINARY")
+    executable = shutil.which(override) if override else (shutil.which(f"/usr/lib/postgresql/{major}/bin/{kind}") or shutil.which(kind))
+    if not executable:
+        raise TradingError("PG_DUMP_CLIENT_REQUIRED" if kind == "pg_dump" else "PG_RESTORE_CLIENT_REQUIRED")
+    return executable
+
+
 def backup_postgres(store, destination):
     if not store.postgres:
         raise TradingError("POSTGRES_STORE_REQUIRED")
@@ -56,11 +70,9 @@ def backup_postgres(store, destination):
     if target.exists():
         raise TradingError("BACKUP_TARGET_EXISTS")
     encryption = cipher("BACKUP_ENCRYPTION_KEY")
-    executable = shutil.which(os.getenv("PG_DUMP_BINARY", "pg_dump"))
-    if not executable:
-        raise TradingError("PG_DUMP_CLIENT_REQUIRED")
     with store.transaction(False) as tx:
         server = int(tx.sql("SHOW server_version_num").fetchone()[0]) // 10000
+    executable = native_client("pg_dump", server)
     version = native([executable, "--version"], backup_env).stdout.decode()
     match = re.search(r"(\d+)\.?(\d+)?", version)
     if not match or int(match[1]) < server:
@@ -77,6 +89,7 @@ def backup_postgres(store, destination):
         metadata = {
             "format": "ARIXA_PG_BACKUP_V1",
             "server_major": server,
+            "client_major": int(match[1]),
             "database_binding": database_binding(backup_url),
             "ts": now(),
             "sha256": hashlib.sha256(dump.read_bytes()).hexdigest(),
@@ -112,6 +125,7 @@ def restore_postgres(source, target_url):
         rows = connection.execute("SELECT table_schema,table_name FROM information_schema.tables WHERE table_type='BASE TABLE' AND table_schema NOT IN ('pg_catalog','information_schema')").fetchall()
         if rows:
             raise TradingError("RESTORE_REQUIRES_EMPTY_DEDICATED_DATABASE")
+        public_exists = bool(connection.execute("SELECT nspname FROM pg_namespace WHERE nspname='public'").fetchall())
     decoded = cipher("BACKUP_ENCRYPTION_KEY").decrypt(source.read_bytes())
     with tempfile.TemporaryDirectory(prefix="arixa-pg-restore-") as temp:
         bundle = Path(temp) / "backup.zip"
@@ -128,10 +142,21 @@ def restore_postgres(source, target_url):
                 raise TradingError("RESTORE_TARGET_MUST_DIFFER_FROM_SOURCE_DATABASE")
             if metadata.get("format") != "ARIXA_PG_BACKUP_V1" or hashlib.sha256(payload).hexdigest() != metadata["sha256"]:
                 raise TradingError("PG_BACKUP_CHECKSUM_FAILED")
+            executable = native_client("pg_restore", metadata.get("client_major", metadata["server_major"]))
             dump = Path(temp) / "database.dump"
             dump.write_bytes(payload)
             os.chmod(dump, 0o600)
-        native([executable, "--exit-on-error", "--single-transaction", "--no-owner", "--no-acl", "--dbname", env["PGDATABASE"], str(dump)], env)
+        selection = []
+        if public_exists:
+            # A fresh PostgreSQL database already has an empty public schema.
+            # Reuse it instead of dropping it or failing CREATE SCHEMA public.
+            listing = native([executable, "--list", str(dump)], env).stdout.decode("utf-8")
+            lines = ["; " + line if re.match(r"^\d+;\s+\d+\s+\d+\s+SCHEMA\s+-\s+public(?:\s|$)", line) else line for line in listing.splitlines()]
+            toc = Path(temp) / "restore.list"
+            toc.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            os.chmod(toc, 0o600)
+            selection = ["--use-list", str(toc)]
+        native([executable, "--exit-on-error", "--single-transaction", "--no-owner", "--no-acl", *selection, "--dbname", env["PGDATABASE"], str(dump)], env)
     restored = Store(database_url=target_url)
     with restored.transaction() as tx:
         for activation in tx.all("live_activations"):

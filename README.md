@@ -26,7 +26,7 @@ Default mode is PAPER with **₹2,000 total virtual capital**, split between ven
 - Independent live supervisor, database-clock leases and fencing, stable order IDs, actual execution ledger, native stop coverage and cancellation/fill race reconciliation.
 - Container/Compose definitions, three-instance synchronous PostgreSQL and replicated application manifests, encrypted native PostgreSQL backup/empty-target restore, CI and reproducible test scripts.
 
-See [START_HERE.md](START_HERE.md), [Supabase + Vercel deployment](docs/SUPABASE_VERCEL_DEPLOYMENT.md), [ADVANCED_GUIDE.md](ADVANCED_GUIDE.md), [API capability matrix](docs/API_CAPABILITY_MATRIX.md), [compliance checklist](docs/COMPLIANCE_CHECKLIST.md), [HA_AND_RECOVERY.md](docs/HA_AND_RECOVERY.md) and [requirements traceability](docs/REQUIREMENTS_TRACEABILITY.md).
+The deployed PAPER dashboard is [algo-trading-by-aarif.vercel.app](https://algo-trading-by-aarif.vercel.app). See [automatic GitHub deployment](docs/GITHUB_DEPLOYMENT.md), [current AWS setup](docs/FREE_CLOUD_BACKEND.md), [START_HERE.md](START_HERE.md), [Supabase + Vercel deployment](docs/SUPABASE_VERCEL_DEPLOYMENT.md), [ADVANCED_GUIDE.md](ADVANCED_GUIDE.md), [API capability matrix](docs/API_CAPABILITY_MATRIX.md), [HA_AND_RECOVERY.md](docs/HA_AND_RECOVERY.md) and [requirements traceability](docs/REQUIREMENTS_TRACEABILITY.md).
 
 Current owner preference is cloud execution on a free tier initially. Follow the [free cloud backend guide](docs/FREE_CLOUD_BACKEND.md); your computer can stay off after the server is verified. The dashboard includes Real Trading History for bot-owned broker executions, per-trade P&L, charges, date/venue filters and CSV export.
 
@@ -42,11 +42,11 @@ python scripts/preflight.py
 
 Optional: `python scripts/test_all.py --build` installs/builds both Node apps. Browser checks additionally require `pip install -r services/trading-core/requirements-dev.txt` in the local virtual environment and `playwright install chromium`; then use `python scripts/test_all.py --browser`. Dedicated PostgreSQL tests require a disposable POSTGRES_TEST_URL and `--postgres`.
 
-The latest source-verified acceptance on 29 November 2026 passed **170/170 Python tests and 24/24 HTTP/browser checks** under Python 3.12.10, with no broker credentials inherited. Both production builds/type-checks passed and both complete Node dependency audits reported zero known advisories. Validation now parses source independently of bytecode caches. See `evidence/cloud-readiness-tests.json`, `evidence/cloud-readiness-browser.json` and [BUILD_REPORT.md](BUILD_REPORT.md).
+On 30 November 2026, AWS source acceptance passed **177 Python tests and ten PostgreSQL integration contracts** with disposable test data. GitHub checks passed both application builds and production dependency audits. Public deployment checks covered the dashboard page, PAPER health, owner login, secure cookies, authenticated session, trading history and logout. Native encrypted backup/restore has a separate disposable-database regression test. Generated evidence stays local and is excluded from this public repository.
 
 ## Live acceptance and returns
 
-No real credentials were used and no real orders were placed. Docker/Kubernetes execution, actual PostgreSQL native restore/failover and broker account acceptance must be verified on your deployment host. Native stops are separate requests and can fail or gap. Unsupported or ambiguous account capabilities remain blocked. See [KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) and the [live checklist](docs/LIVE_TRADING_CHECKLIST.md).
+The deployed system uses the owner's private Supabase and dashboard settings in PAPER mode. Broker execution is not activated by deployment. Kubernetes failover, live workload capacity and broker account acceptance require separate validation. Native stops are separate requests and can fail or gap. Unsupported or ambiguous account capabilities remain blocked. See [KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) and the [live checklist](docs/LIVE_TRADING_CHECKLIST.md).
 
 **AI cannot guarantee 100% profitable trades or ₹2 lakh monthly profit from ₹2,000.** The income goal never changes risk limits or forces a trade. Training on synthetic data demonstrates software behavior, not a market edge.
 

@@ -50,6 +50,15 @@ jobs:
       - run: python -m unittest discover -s services/trading-core/integration -v
         env:
           POSTGRES_TEST_URL: postgresql://test_runner:disposable-ci-password@127.0.0.1:5432/trading_tests
+      - name: Build version-matched native backup clients
+        run: docker build -f services/trading-core/Dockerfile.backup -t arixa-native-recovery services/trading-core
+      - name: Verify encrypted backup and actual empty-target restore
+        run: >-
+          docker run --rm --network host
+          -e POSTGRES_TEST_URL=postgresql://test_runner:disposable-ci-password@127.0.0.1:5432/trading_tests
+          -e NATIVE_RECOVERY_TESTS=1 -e PYTHONPATH=/app
+          -v "$PWD/services/trading-core/integration:/tests:ro"
+          arixa-native-recovery python -m unittest discover -s /tests -p test_native_recovery.py -v
   node:
     runs-on: ubuntu-latest
     strategy:

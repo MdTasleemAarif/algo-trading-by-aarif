@@ -1,6 +1,6 @@
 # Free cloud backend: beginner setup
 
-Prepared 29 November 2026. The application runs on a cloud VM; the owner's computer is used only for configuration, file transfer and viewing the dashboard. Initial cloud deployment is PAPER. This guide does not activate real orders.
+Updated 30 November 2026. The application runs on a cloud VM; the owner's computer is used only for configuration and viewing the dashboard. The deployed system runs in PAPER mode.
 
 ## Current deployment: AWS
 
@@ -12,19 +12,21 @@ Docker Engine 29.10.1, Compose 5.8.1 and Buildx are installed on the AWS server.
 ssh -i "$env:USERPROFILE\Downloads\algo-trading-backend-key.pem" ubuntu@16.178.65.68
 ```
 
-Clean source is at `/home/ubuntu/arixa`. Its private `.env` and credentials were not included in the source transfer. Both backend Docker images have built successfully. The API lock file was repaired to include missing Webpack peer dependencies; clean API installation, compilation and npm audit also pass on Windows.
+The source repository is [algo-trading-by-aarif](https://github.com/MdTasleemAarif/algo-trading-by-aarif). Active releases are under `/home/ubuntu/arixa-deploy/releases`, with the current release linked from `/home/ubuntu/arixa-deploy/current`. Private configuration, certificates and encrypted migration backups stay under `/home/ubuntu/arixa-deploy/shared` and are excluded from GitHub. Docker containers restart after a host reboot.
 
-Cloud acceptance has passed 170 Python tests, six PostgreSQL integration contracts and three core/API HTTP checks using disposable test data. Temporary test containers and their isolated network were removed afterward. See `evidence/aws-runtime-acceptance.json` in the workspace. The recorded memory/CPU sample is an idle sample, not approval of capacity for the full trading workload. Production Supabase connectivity from AWS, HTTPS, public dashboard access and broker acceptance are still pending.
+Cloud acceptance passed 177 Python tests and ten PostgreSQL integration contracts using disposable test data. GitHub verification passed both application builds and dependency audits. The deployed dashboard passed HTTPS, owner login, secure session, authentication, trading-history and logout checks. Production Supabase connectivity from AWS passed with encrypted transport. These checks validate PAPER deployment; broker acceptance and live workload capacity require separate validation.
 
 A read-only Supabase probe from Windows passed with TLS after correcting URL encoding in memory. The saved local `.env` was not edited: an `@` inside its database password still needs to become `%40`; keep the final separator `@` before the database hostname. This encoding change preserves the actual password. Do not paste the connection string or credentials into chat.
 
-The requested Vercel project name is `algo-trading-by-aarif`; its actual production URL must be confirmed after deployment. No domain purchase is planned. A free backend hostname, `algo-trading-by-aarif-api.16-178-65-68.sslip.io`, currently resolves to the Elastic IP. HTTPS has not yet been configured for that hostname. The intended web environment value is:
+The deployed dashboard is [algo-trading-by-aarif.vercel.app](https://algo-trading-by-aarif.vercel.app), on Vercel's Hobby plan. The backend is [algo-trading-by-aarif-api.16-178-65-68.sslip.io](https://algo-trading-by-aarif-api.16-178-65-68.sslip.io/health), with automatic HTTPS. Vercel has this production environment value:
 
 ```dotenv
 CORE_API_URL=https://algo-trading-by-aarif-api.16-178-65-68.sslip.io
 ```
 
-Set the server's `BACKEND_DOMAIN` to that hostname and `ALLOWED_ORIGINS` to the actual deployed HTTPS Vercel origin when preparing the private production configuration. Keep `TRADING_MODE=PAPER` for deployment acceptance. The Oracle account and VM steps below are an alternative provider guide; the current AWS server is already provisioned.
+Server configuration uses that backend hostname and the exact Vercel origin. A systemd timer checks the CI-approved Git branch every minute, so updates do not require the owner's computer to remain on or GitHub to access SSH. See [GITHUB_DEPLOYMENT.md](GITHUB_DEPLOYMENT.md) for the update sequence. If the owner's internet address changes, SSH's My IP rule must be updated to that new address before manual server access works again.
+
+The Oracle signup steps below are an alternative provider guide. The active deployment uses AWS credits, Vercel and Supabase.
 
 ## 1. Create your Oracle account
 
@@ -148,8 +150,8 @@ Logs can contain account activity; do not publish them unredacted. Do not run `d
 
 ## 7. Backups and later real trading
 
-For native backups, separately configure the Supabase direct URL and a persistent backup key, and make the backup directory writable by container UID 10001. Confirm direct-endpoint network reachability before enabling the backup profile. The backup job rejects missing encryption/direct-connection settings.
+Native backups require a persistent backup encryption key and a direct or session-pooler connection to the same Supabase project. The AWS deployment uses the IPv4 session pooler on port 5432. The backup directory belongs to container UID 10001. Preserve the backup key separately when exporting encrypted backups.
 
 Real trading still needs broker permissions, the registered outbound IP, supported native protection, account reconciliation, MFA, validated strategy evidence, independent supervisors and explicit owner activation. Review [LIVE_TRADING_CHECKLIST.md](LIVE_TRADING_CHECKLIST.md). CoinDCX spot protection remains blocked until its exact account/product contract is verified. Activation and broker tokens expire; an always-on server does not remove required owner renewals.
 
-The cloud server has not been provisioned by these instructions. Actual Docker startup, ARM images, PostgreSQL integration and broker acceptance must be verified on the selected host before declaring deployment ready.
+The active AWS deployment has passed Docker startup, PostgreSQL connectivity and public PAPER acceptance. The alternative ARM/Oracle setup and real broker execution have not been accepted by those tests.
