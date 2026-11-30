@@ -1,0 +1,12 @@
+[Unit]
+Description=Deploy CI-approved trading platform revision
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+UMask=0077
+ExecStart=/usr/bin/python3 /home/ubuntu/arixa-deploy/auto_deploy.py --config /home/ubuntu/arixa-deploy/config.json
+TimeoutStartSec=1800
+

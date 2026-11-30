@@ -1,0 +1,70 @@
+"""Dedicated CI PostgreSQL contracts. Explicit disposable DSN is mandatory."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime,timedelta,timezone
+import os,sys,unittest
+from pathlib import Path
+from urllib.parse import urlparse,urlunparse,parse_qsl,urlencode,quote
+from uuid import uuid4
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import psycopg
+from psycopg import sql
+from app.platform.store import Store
+from app.platform.engine import TradingPlatform
+from app.platform.leadership import ServiceLease
+from app.platform.streaming import TickPipeline
+from app.platform.contracts import TradingError
+
+
+class PostgresContracts(unittest.TestCase):
+    def setUp(self):
+        self.dsn=os.environ.get("POSTGRES_TEST_URL")
+        if not self.dsn:raise RuntimeError("A dedicated POSTGRES_TEST_URL is required")
+        self.schema="arixa_test_"+uuid4().hex
+        with psycopg.connect(self.dsn,autocommit=True) as connection:connection.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(self.schema)))
+        url=urlparse(self.dsn);query=dict(parse_qsl(url.query));query["options"]="-c search_path="+self.schema
+        self.test_dsn=urlunparse(url._replace(query=urlencode(query,quote_via=quote)))
+        self.store=Store(database_url=self.test_dsn)
+
+    def tearDown(self):
+        with psycopg.connect(self.dsn,autocommit=True) as connection:connection.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(self.schema)))
+
+    def test_concurrent_money_updates_are_serialized(self):
+        with self.store.transaction() as tx:tx.put("counter","cash",{"value":0})
+        def increment(_):
+            client=Store(database_url=self.test_dsn)
+            with client.transaction() as tx:
+                row=tx.get("counter","cash");row["value"]+=1;tx.put("counter","cash",row)
+        with ThreadPoolExecutor(max_workers=6) as pool:list(pool.map(increment,range(30)))
+        self.assertEqual(self.store.read("counter","cash")["value"],30)
+
+    def test_transaction_rollback_does_not_publish_state(self):
+        with self.assertRaises(ValueError):
+            with self.store.transaction() as tx:tx.put("money","broken",{"cash":"1000"});raise ValueError("rollback")
+        self.assertIsNone(self.store.read("money","broken"))
+
+    def test_database_clock_fences_expired_leader(self):
+        a=ServiceLease(self.store,"EXECUTION:UPSTOX","a");first=a.acquire()
+        b=ServiceLease(Store(database_url=self.test_dsn),"EXECUTION:UPSTOX","b")
+        with self.assertRaises(TradingError):b.acquire()
+        with self.store.transaction() as tx:
+            row=tx.get("service_leases","EXECUTION:UPSTOX");row["expires_at"]=(datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat();tx.put("service_leases","EXECUTION:UPSTOX",row)
+        self.assertGreater(b.acquire()["epoch"],first["epoch"]);self.assertFalse(a.valid())
+
+    def test_durable_market_events_and_audit(self):
+        platform=TradingPlatform(self.store)
+        platform.add_instrument({"venue":"UPSTOX","instrument_id":"EQ","symbol":"EQ","tick_size":"0.01","qty_step":"1","min_qty":"1","min_notional":"1","active":True})
+        pipeline=TickPipeline(platform,source="SYNTHETIC_REPLAY")
+        event={"id":"one","venue":"UPSTOX","instrument_id":"EQ","kind":"TRADE","ts":datetime.now(timezone.utc).isoformat(),"price":"100","quantity":"1"}
+        pipeline.append(event);self.assertTrue(pipeline.append(event)["duplicate"])
+        self.assertEqual(pipeline.drain()["events_processed"],1)
+        self.assertTrue(self.store.integrity()["healthy"])
+
+    def test_concurrent_schema_initialization(self):
+        def initialize(_):return Store(database_url=self.test_dsn).postgres
+        with ThreadPoolExecutor(max_workers=6) as pool:self.assertTrue(all(pool.map(initialize,range(12))))
+
+    def test_backend_tables_enable_row_level_security(self):
+        TickPipeline(TradingPlatform(self.store),source="SYNTHETIC_REPLAY")
+        with self.store.transaction(False) as tx:
+            rows=tx.sql("SELECT relname,relrowsecurity FROM pg_class WHERE oid IN ('platform_records'::regclass,'market_events'::regclass)").fetchall()
+        self.assertEqual(dict(rows),{"platform_records":True,"market_events":True})

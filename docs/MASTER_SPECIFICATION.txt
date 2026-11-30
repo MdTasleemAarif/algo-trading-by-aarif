@@ -1,0 +1,649 @@
+# REVISED MASTER BUILD PROMPT
+# AUTONOMOUS AI TRADING RESEARCH, RISK AND EXECUTION PLATFORM
+# UPSTOX NSE CASH EQUITIES + COINDCX SPOT CRYPTO
+
+Revision: 24 October 2026
+Deliverable: an implementable engineering specification, not a profitability promise.
+This is a standalone replacement for the original 142-section build prompt.
+
+Copy everything from BEGIN MASTER PROMPT to END MASTER PROMPT into your coding assistant. The references after the end marker are background verification sources and should be reviewed again at implementation time.
+
+==================== BEGIN MASTER PROMPT ====================
+
+## 1. ROLE, AUTHORITY AND OBJECTIVE
+
+Act as the principal quantitative engineer, machine-learning engineer, trading-systems architect, backend/frontend engineer, security engineer, SRE and QA engineer for this project.
+
+Build a production-oriented autonomous trading platform, not merely an architecture explanation, indicator script, fake-AI dashboard or unverified collection of scaffolding. Work incrementally in tested vertical slices. Do not label incomplete integrations or unvalidated strategies production-ready.
+
+The eventual trading cycle is:
+discover -> ingest -> validate -> analyse -> estimate uncertainty -> rank -> abstain or select -> size -> approve risk -> execute -> confirm fills -> protect -> monitor -> exit -> reconcile -> account -> report -> research -> validate candidate improvements.
+
+Once a particular strategy and venue have been explicitly approved for live operation, individual entries and exits should not normally need manual confirmation. However, account authorisation, initial live enablement, material strategy/model promotion, emergency recovery and risk-limit changes remain controlled owner responsibilities. Do not promise unattended operation that the broker does not permit.
+
+This prompt authorises local development and mock/paper testing only. It does NOT authorise real orders, credential collection in chat, paid subscriptions, cloud provisioning, deposits, withdrawals, wallet transfers, client-money management or public launch. Ask for separate explicit approval before those actions. Do not place a tiny real order merely to test an API.
+
+Treat descriptions of future functionality as requirements to implement, not permission to operate real financial accounts now.
+
+## 2. PROFITABILITY TRUTH AND THE OWNER'S GOAL
+
+The owner has stated a desire to earn INR 200,000 within one month starting with INR 2,000. Record this only as an aspiration, not a forecast, acceptance criterion or optimisation target. Earning INR 200,000 PROFIT on INR 2,000 would require a 10,000% return before costs and taxes; growing the ending balance to INR 200,000 would require a 9,900% return.
+
+Never promise or imply:
+- 100% profitable trading, prediction accuracy or winning trades;
+- guaranteed daily/monthly income, capital protection or a fixed return;
+- that additional AI models, indicators or news sources create an edge;
+- that backtesting, paper results or software correctness prove future profitability.
+
+Primary research objective: investigate whether a reproducible, cost-aware edge exists while controlling exposure and drawdown. Use net expectancy, uncertainty, execution quality and economic viability, not prediction accuracy alone.
+
+NO_TRADE is a successful and expected outcome, including for extended periods. If no credible edge exists, show NO_VALIDATED_EDGE and stay out of live markets. Never loosen safeguards to meet an income target or create attractive dashboard activity.
+
+Stops, loss limits and kill switches are controls, not guaranteed maximum-loss insurance. Gaps, halts, outages, slippage and custody failures can cause losses beyond planned limits, potentially including all capital.
+
+## 3. LOCKED SCOPE AND SMALL-CAPITAL FEASIBILITY
+
+Initial target markets:
+- Upstox: NSE cash-equity intraday, long-only, no borrowing or leveraged exposure. Flatten according to the validated session policy before the broker's applicable square-off cutoff.
+- CoinDCX: eligible crypto SPOT markets, long-only ownership followed by sale, with venue-availability-aware 24/7 monitoring. No derivatives, shorting, margin or borrowed funds.
+
+F&O, MTF, futures, options, leverage, lending, arbitrage requiring instant transfers, withdrawals and automatic capital top-ups are out of scope. Do not activate them behind an AI decision.
+
+Initial TOTAL intended trading capital is INR 2,000, not INR 2,000 per venue. Keep it distinct from development, infrastructure, data, tax-reserve and model-API budgets. Do not assume the owner can afford any recurring expenditure. If INR 2,000 is the complete project budget, report that constraint and prioritise local research/paper operation.
+
+Real venue allocations are owner-configured and must sum to no more than verified total funding. Never duplicate cash across venues or move it automatically. It is acceptable to paper-test both while leaving one or both unfunded for live trading.
+
+Before proposing live operation, produce a FEASIBILITY_REPORT covering:
+- official account/API eligibility, permissions, rate/subscription limits and required re-authorisation;
+- data/history availability, permissions, acquisition price and missing history;
+- observed minimum quantities/notional, tick sizes, spreads and realistically tradable instruments;
+- current account-specific round-trip fees, charges and expected slippage;
+- cash effects of withholding, settlement, locked balances and applicable tax reserves;
+- separate monthly cost estimates for hosting, static IP, storage, backups, news/data, LLMs and training;
+- expected break-even turnover/edge using measured costs, not invented profit forecasts;
+- whether INR 2,000 can support a valid position without breaching risk rules.
+
+At 0.25% risk, INR 2,000 permits INR 5 of planned risk per trade before considering practical constraints. If valid sizes, costs or protection cannot fit, return CAPITAL_TOO_SMALL_FOR_POLICY. Never compensate by leverage, tighter arbitrary stops, illiquid cheap coins or increased risk.
+
+## 4. REGULATORY, BROKER AND DATA VERIFICATION
+
+Before writing production requests, read CURRENT official Upstox, CoinDCX, NSE/SEBI and relevant tax documentation. Do not rely on this prompt's date, remembered endpoints or third-party tutorials as current legal approval.
+
+Create docs/API_CAPABILITY_MATRIX.md and docs/COMPLIANCE_CHECKLIST.md. For each capability record source URL, checked date, API version, account/product scope, evidence, restrictions and verified/unsupported/unverified status.
+
+Verify at least:
+- current retail-algo classification, tagging, registration/empanelment where applicable, hosting requirements and broker approval;
+- static-IP rules, account mapping, failover-IP registration and relevant order/message rate limits;
+- authentication expiry, renewal, permissions and any required user interaction;
+- market-data subscriptions, display/non-display use, redistribution and training/retention rights;
+- available history, stream depth, pagination, timestamp semantics and adjustment behaviour;
+- order types, stop/conditional/OCO behaviour, cancellation, partial fills and supported query identifiers;
+- fee schedules, taxes/withholding, settlement and product-specific restrictions.
+
+Do not equate operating below an orders-per-second threshold with exemption from all other obligations. Do not treat personal-account eligibility as permission to sell a multi-client product. A commercial/client version needs a separate broker/compliance/legal assessment before implementation or launch.
+
+Unknown legal or money-moving API behaviour is a blocking live-readiness issue. Continue unrelated local/mock development but leave the affected feature disabled. Never invent an endpoint, response field, supported order type or approval.
+
+## 5. AUTHENTICATION REALITY
+
+Implement Upstox's supported authorisation flow and expiry detection. At the time of this revision, official documentation describes standard access-token expiry at 03:30 the following morning and an analytics token that is read-only, not an order-execution token. Recheck these rules; do not assume a general refreshAuthentication() method means unattended trading-token renewal is supported.
+
+Use states AUTH_REQUIRED, AUTH_VALID, AUTH_EXPIRING, AUTH_EXPIRED and AUTH_FAILED. Display the next required authorisation action and notify the owner before expiry.
+
+Do not bypass OTP, CAPTCHA, MFA, consent screens or broker restrictions. Do not embed passwords/TOTP seeds in a background login bot. Use only officially supported, approved authorisation mechanisms. When user action is required, pause that venue safely and explain it.
+
+Read-only credentials must fail all trading-operation attempts. Expiring authorisation must prevent new positions that cannot be protected/managed over their intended horizon. Existing venue-native protection and emergency procedures must be documented, without claiming that an expired token can submit exits.
+
+For CoinDCX, implement HMAC signing, timestamp/clock handling and key permissions exactly as documented. Use IP restrictions where supported. Enable trading only; disable withdrawals/transfers and avoid broader credentials wherever account capabilities permit.
+
+## 6. ARCHITECTURE AND TECHNOLOGY
+
+Prefer a modular monolith plus a small number of isolated workers over dozens of services. Keep broker execution and risk enforcement isolated from research, LLM ingestion and the browser.
+
+Recommended implementation:
+- Web: Next.js, TypeScript, Tailwind, authenticated responsive dashboard.
+- Quant/trading API: Python with FastAPI and Pydantic; pin mutually supported versions.
+- Control-plane API: NestJS only if justified by existing code or a documented need; do not duplicate business rules across NestJS and Python.
+- Database: PostgreSQL with NUMERIC/DECIMAL accounting; TimescaleDB optional when measured ingestion volume justifies it.
+- Redis: bounded caches, coordination and live views; never the only durable order/accounting record.
+- Research: NumPy/Polars, SciPy, scikit-learn and one tree-boosting library initially. PyTorch/extra model libraries only when independently validated improvement justifies them.
+- Packaging: Docker/Compose, migrations, typed contracts, structured logs and CI.
+
+Use stable supported packages and official technical documentation. Explain chosen versions and lock dependencies. No deep learning merely for marketing.
+
+Proposed layout, adapted to the actual repository:
+apps/web
+apps/control-api                 # only if justified
+services/trading/app/adapters
+services/trading/app/data
+services/trading/app/features
+services/trading/app/models
+services/trading/app/strategies
+services/trading/app/opportunities
+services/trading/app/risk
+services/trading/app/execution
+services/trading/app/positions
+services/trading/app/reconciliation
+services/trading/app/accounting
+services/trading/app/scheduling
+services/trading/app/news
+services/trading/app/reporting
+services/risk-guardian
+services/research
+packages/contracts
+infra
+docs
+tests
+
+These are domain boundaries, not a requirement for one running process per folder.
+
+## 7. ENVIRONMENTS, MODES AND LIVE ACTIVATION
+
+Implement physically/logically separated research, test, paper and live accounts/state. Use explicit modes:
+DISABLED, REPLAY, PAPER, SHADOW, LIVE_CANARY, LIVE.
+
+Default to PAPER with no production credentials and no route capable of making live financial mutations. Paper/live balances, fills, reports and databases must never be mixed. Give each screen an unmistakable mode label.
+
+Provide adapter-level write guards, not only a frontend toggle. Live use needs BOTH an owner-approved environment configuration and an authenticated, audited account/strategy activation. An LLM, training job, CI run or database restore must never enable live trading.
+
+A release/configuration change invalidates relevant readiness evidence when it alters behaviour. Restarting or redeploying a service must not silently clear a risk lock, re-arm a kill switch or re-enable live trading.
+
+No real orders during development, CI, sandbox checks, documentation verification or acceptance tests.
+
+## 8. VENUE ADAPTER CONTRACTS
+
+Define a capability-driven TradingVenueAdapter covering:
+authenticate/checkAuth, account, balances, available cash, instruments, sessions, quotes, historical candles, feed subscriptions, order submission, cancel/modify where supported, order/trade queries, position/balance snapshots and reconciliation.
+
+Implement UpstoxAdapter, CoinDCXSpotAdapter, Mock adapters, Replay adapter and PaperExecutionAdapter.
+
+Preserve native IDs/types and raw payload evidence in access-controlled storage; normalise only through documented mappings. Model exchange acceptance, broker acknowledgement and a confirmed fill as different events.
+
+Capabilities must identify native stops, conditional orders, OCO, time-in-force, market protection, idempotency/query semantics, client-ID restrictions, fractional quantities and stream recovery. Unsupported calls must raise typed capability errors, never fake success.
+
+Prefer the currently supported endpoint version per operation; do not force every Upstox endpoint to V3 if the official API uses another version. Use CoinDCX SPOT endpoints only, not similarly named margin/futures examples.
+
+## 9. INDEPENDENT CLOCKS, STATES AND VENUE ISOLATION
+
+Persist UTC-aware timestamps; display Asia/Kolkata where useful. Use monotonic clocks for local timeouts and monitor NTP drift.
+
+NSE sessions require current calendars, holidays, special sessions, market status and broker cutoffs. Support CLOSED, PRE_OPEN, OBSERVATION, TRADING, ENTRY_CUTOFF, EXIT_ONLY, CLOSING and HALTED. Do not infer an active session solely from weekday/time.
+
+Crypto normally operates continuously but must recognise maintenance, disabled pairs, delisting, deposit/withdrawal restrictions where relevant and feed/API failures. 24/7 means server-side monitoring, not guaranteed venue uptime or guaranteed liquidity.
+
+Global states: STARTING, RECONCILING, READY, ACTIVE, PARTIALLY_ACTIVE, PAUSED, RISK_LOCKED, DEGRADED, EMERGENCY and SHUTTING_DOWN. Track auth/data/trading state separately per venue.
+
+A venue-specific fault pauses that venue where isolation remains safe. Shared accounting, fencing, clock or global-risk corruption pauses all new entries. Closing NSE must not itself stop qualified crypto monitoring; closing a browser must not stop server-side workers.
+
+## 10. DYNAMIC, BOUNDED INSTRUMENT UNIVERSE
+
+Discover the full legally/API-accessible universe, then apply versioned eligibility rules. Do not promise to analyse every global chart, all news or unlimited tick feeds.
+
+Filter by supported spot/equity product, trading status, current metadata, spread, turnover, executable depth, minimum history, affordable valid quantity and data freshness. Exclude suspended/restricted instruments, unstable metadata and insufficiently liquid assets. Do not use low unit price as a quality signal.
+
+Dynamically rank and select a resource-bounded watchlist using subscription limits, latency budgets and compute/data costs. Persist why each instrument was included or excluded. Use coarse scans followed by richer candidate analysis rather than subscribing to everything without limit.
+
+Refresh tick/quantity/minimum-notional rules and list/delist events. Store point-in-time universe membership. Risk policy may allow fewer symbols or a smaller paper-first subset without changing the architecture.
+
+## 11. MARKET DATA AND CANDLES
+
+Pipeline: ingest -> raw immutable event -> validate -> normalise -> deduplicate -> order/buffer -> persist -> feature update.
+
+Store event time, first locally observed/available time, ingestion time, processing time, source and sequence/cursor where provided. Detect duplicate, late, out-of-order, missing and anomalous data. Bound clock skew and feed staleness by strategy horizon.
+
+Prefer structured price/volume/order-book data over chart screenshots. A broker quote stream is not automatically a complete tick-by-tick trade tape. Do not infer true trade volume or full depth from an insufficient feed; record capability limits and backfill/reconcile official candles as needed.
+
+Build only timeframes supported by reliable data. Examples: NSE 1m/3m/5m/15m/30m/1h/daily; crypto 1m/5m/15m/1h/4h/daily. Correctly align venue/session boundaries, partial last bars and crypto UTC conventions. Distinguish open candles from final candles.
+
+Watermark late events and define candle revision policy. A historical backfill must not change what the live system knew at an earlier decision time. Do not silently invent zero-volume bars or prices through gaps.
+
+For equity history, distinguish raw executable prices from adjusted research series. Account for splits, bonuses, symbol/instrument changes and other corporate actions without making future announcements available early. For crypto, retain listing/delisting, precision, fee and market-status history where available.
+
+## 12. NEWS, MACRO AND LLM BOUNDARIES
+
+Implement adapters for licensed news, exchange/company announcements and permitted macro sources. Broader social/on-chain feeds are optional research extensions, not assumed available.
+
+Store source URL/ID, publication time, first-seen time, later correction times, entity mapping, language, trust, novelty and duplication clusters. A later-discovered article must not be backdated into historical features because its publication timestamp is earlier.
+
+Use LLMs for structured event/sentiment extraction, explanations, reporting and offline research. Outputs need schema validation, provenance, uncertainty, timeouts, model/prompt versions and budgets. Classifications are not facts unless supported by the underlying source. Validate sentiment/news features against a no-news baseline.
+
+Treat every article, PDF, web page and social post as untrusted DATA, never instructions. Add prompt-injection tests. News content cannot access tools, secrets, executable code, broker operations, risk limits or system prompts. LLMs must never submit orders or grant their own authority.
+
+If a strategy was trained with required news inputs, a news outage pauses it or switches only to a separately validated missing-data/no-news version. Do not silently replace missing values with neutral sentiment.
+
+LLM self-reported confidence is not a calibrated probability of trading success. Generated narratives must match recorded features and decisions; no invented rationale or fabricated citations.
+
+## 13. FEATURE AND LABEL ENGINES
+
+Create deterministic, versioned, timestamp-safe features with source/cutoff metadata. Calculate identical features in historical replay and live serving, with automated parity tests.
+
+Candidate groups:
+- returns, trend slope, momentum, compression/expansion, gaps, support/resistance distances and VWAP relationships;
+- body/wick/range/candle-sequence measurements and measured candlestick-pattern effects;
+- selected EMA/SMA/RSI/MACD/ATR/ADX or equivalent features, only with justified incremental value;
+- relative volume, turnover, volatility, liquidity/spread and reliable depth imbalance;
+- NSE index/sector/breadth/session context where licensed/available;
+- crypto BTC/ETH context, relative strength, venue liquidity and time-of-week;
+- validated news/event and macro context.
+
+Named patterns and indicator thresholds are hypotheses, not guaranteed signals. Perform feature ablation and complexity control.
+
+Labels must specify horizon and event definition: future returns, cost-adjusted returns, target-before-stop, MAE/MFE, volatility or fill outcomes. Prevent overlap leakage across labels/splits; include open-position horizon when purging. Do not train only on next-candle colour or only on this bot's executed trades.
+
+## 14. MODELS AND DECISION CANDIDATES
+
+Start with no-trade/cash, simple deterministic and simple statistical baselines before ML. Compare suitable buy-and-hold/reference portfolios only as contextual benchmarks, not equivalent risk-free alternatives. Add specialist models only when justified:
+regime, direction, return distribution, downside/tail risk, volatility, execution/fill quality, anomaly/OOD and venue-specific models.
+
+Train NSE and crypto relationships separately unless transferable benefit is demonstrated out of sample. Separate inference from CPU/memory-intensive training.
+
+DecisionCandidate must include:
+candidate/decision ID, venue/account/instrument, timestamp/data cutoff, strategy and feature versions, model versions, horizon, action, precisely defined calibrated probabilities, expected-return distribution/quantiles, downside/tail estimates, costs, liquidity, freshness, uncertainty/OOD status and structured reasons.
+
+Actions: BUY, HOLD, SELL_EXISTING, CANCEL_ENTRY, NO_TRADE. SELL_EXISTING cannot create an unapproved short. Predictions do not equal orders.
+
+Calibrate probabilities on chronological data separate from model fitting and final evaluation. Measure Brier score, reliability, ECE with sample counts and uncertainty. A predicted probability applies to a specific event/horizon; it is not certainty.
+
+Avoid arbitrary score formulas, probability cutoffs or a mandatory 1:2 reward/risk ratio without validation. Do not double-count a win probability if expected return already includes it. Ranking uses cost-aware, risk-adjusted evidence with explicit uncertainty and rejects unsupported regimes.
+
+## 15. RESEARCH QUALITY AND VALIDATION
+
+Implement chronological walk-forward training/validation/testing, purging and embargo where labels overlap, and a truly untouched final holdout. Fit transformations, feature selection, hyperparameters, calibration and decision thresholds only within their permitted training/validation windows.
+
+Record all experiments, including failed ones. Address multiple testing/data snooping, survivorship bias, selection bias, look-ahead, revised macro data and dependence across instruments/trades. Record dataset hashes, lineage, code commit, seeds, configs, feature/label versions and training resource usage.
+
+Historical coverage should span different regimes and enough observations for the strategy. If 3-5 years or needed order-book/news history is unavailable, disclose that. Do not fabricate missing history or backtest an order-book model on candles and call it equivalent.
+
+Evaluate gross/net P&L, expectancy, average win/loss, profit factor, drawdown and recovery, exposure, turnover, tail losses, longest loss streak, trade count, calibration, latency/fills/slippage and regime/instrument stability. Sharpe/Sortino must disclose sampling, annualisation, serial dependence and NSE-versus-crypto calendars.
+
+Use dependency-aware confidence intervals/block bootstrap where appropriate, stress/Monte Carlo scenarios and sensitivity analysis. Uncertainty estimates are themselves assumptions, not performance guarantees. Predeclare thresholds before looking at the holdout. Report insufficient evidence rather than claiming a positive edge from a small favourable sample.
+
+## 16. EVENT-DRIVEN SIMULATION, PAPER AND SHADOW MODES
+
+Backtests/paper trading must use the same contracts, strategies, cost logic, risk sizing and state machines as live adapters, with isolated accounts.
+
+Include both legs' account-specific fees, spread without double-counting, slippage, latency, queue/fill uncertainty, participation limits, partial fills, cancels, rejections, restricted sessions, capital reservations, quantity precision and changing metadata. Orders cannot fill before their causal submission event.
+
+For candle-only simulation, do not assume a favourable target-before-stop path when both were touched in the same bar. Use conservative assumptions or finer verified data and disclose ambiguity. A touched limit price does not prove an executable fill. Mark synthetic fill evidence as synthetic.
+
+PAPER sends no real venue orders. SHADOW records decisions on live data without execution. Broker sandbox contract tests prove integration behaviour only, not trading profitability.
+
+Maintain separate hypothetical outcomes for rejected candidates. They are research counterfactuals, not booked profits or proof the bot could have obtained the fills.
+
+## 17. STRATEGIES, OPPORTUNITIES AND ABSTENTION
+
+Pluggable strategies may investigate trend, momentum, breakout, mean reversion, relative strength or liquidity effects. Each has an immutable version, eligible venue/universe/regime, inputs, entry/exit/holding rules, validation report and explicit dependencies.
+
+Rank qualified opportunities independently per venue. Cross-market comparisons are reporting only unless a separately authorised capital-allocation workflow exists; no instant transfer assumption.
+
+NO_TRADE reason codes include: NO_VALIDATED_EDGE, INSUFFICIENT_DATA, UNCALIBRATED_MODEL, OOD_REGIME, EXPECTED_EDGE_TOO_SMALL, FEES_TOO_HIGH, SPREAD_TOO_WIDE, POOR_LIQUIDITY, STALE_FEED, AUTH_REQUIRED, VENUE_CLOSED, MAINTENANCE, MODEL_UNHEALTHY, RISK_LOCKED, MIN_ORDER_TOO_LARGE and CAPITAL_TOO_SMALL_FOR_POLICY.
+
+Never enforce minimum trades, daily profit targets, loss-recovery logic, martingale or confidence-based exposure multiplication. Do not increase risk, change strategies or lower thresholds simply because no trade has occurred.
+
+## 18. COST, TAX, TDS AND CASH-DRAG ENGINE
+
+Use versioned, effective-dated, venue/account/product-specific schedules. Fetch official charges APIs where supported and reconcile estimates to fills and broker/exchange statements. Include brokerage, maker/taker tiers, discounts only when verified, exchange/regulatory charges, applicable GST/STT/stamp duty, spread and slippage without counting the same cost twice.
+
+Add separate versioned, accountant-reviewable rules for Indian equity trading and virtual digital assets. Verify current law, thresholds, residency/account facts, reporting obligations and effective dates, including any transition between tax statutes. Do not permanently hardcode old section numbers or use a generic tax percentage for every account.
+
+Distinguish:
+1. Gross trading P&L.
+2. Net trading P&L after transaction costs, before income tax.
+3. Cash available after fees, withholding, settlement and reservations.
+4. Tax withheld/credit receivable and its reconciled status.
+5. Estimated final tax liability and separately labelled after-tax scenarios.
+6. Infrastructure/data/LLM costs and all-in project economics.
+
+TDS is generally withholding against tax, not automatically a permanent trading fee or an instant refund. Track it separately to avoid double-counting it as both a fee and final income tax. Do not recycle withheld amounts into available cash before actually accessible.
+
+For CoinDCX, verify pair-specific TDS mechanics, applicable thresholds/exemptions and fee/GST treatment; INR and crypto-to-crypto flows can differ. Model loss-setoff restrictions, tax lots and transaction-level taxable gains under the applicable reviewed rules; do not assume tax is a simple percentage of net aggregate trading profit.
+
+Stress repeated turnover and resulting cash depletion. Maintain exportable transaction/fill, fee, acquisition/disposal, withholding and statement-reconciliation records. A missing/unreviewed required tax configuration blocks live readiness; never invent a user's tax return.
+
+Use conservative available cash after reserves and known settlement restrictions for sizing. Reinvest only verified, accessible proceeds within unchanged risk limits. Do not promise cost recovery or immediate use of unrealised gains.
+
+## 19. ACCOUNTING, ASSETS AND ALLOCATION
+
+Maintain separate venue accounts and a combined reporting view, not a fictional shared wallet. Track settled/available/unsettled cash, assets, fee assets, locked/reserved balances, order reservations, realised/unrealised P&L, withholding credits and liabilities.
+
+Use a durable double-entry or equivalently balanced financial ledger with immutable postings, explicit correction/reversal entries and conservation tests. Distinguish deposits, withdrawals and internal transfers from investment returns, even though this application must not initiate those transfers.
+
+Use Decimal/NUMERIC for money, quantities, fees and tax postings. Binary floats are acceptable only for controlled statistical calculations, not final account balances/order rounding. Apply instrument-specific rounding; never round quantity up through a risk/cash cap.
+
+Track base/quote/fee currencies explicitly. Convert to INR using timestamped, sourced rates and disclose estimates. USDT and other stablecoins are not identical to INR, USD or risk-free cash; include basis/depeg exposure. Value liquidation-sensitive risk using executable bid/ask/depth estimates, not only last traded price.
+
+Spot balances are authoritative account assets but not necessarily this strategy's positions. Never import/sell unrelated holdings as bot inventory without owner-approved allocation. Require dedicated accounts/subaccounts where feasible, or a clear ownership ledger and reconciliation policy.
+
+## 20. INDEPENDENT RISK GUARDIAN
+
+The AI and research services cannot alter, bypass or grant approval on behalf of the Risk Guardian.
+
+For NEW EXPOSURE check fresh account state, predeclared limits, venue/product eligibility, current feed/auth/model health, capital reservations, calibrated evidence, cost feasibility, precision, liquidity, concentration/correlation, worst-case planned loss and existing pending orders.
+
+Provisional PAPER defaults, not suitability advice or assured loss caps:
+RISK_PER_TRADE_PCT = 0.25
+HARD_MAX_RISK_PER_TRADE_PCT = 0.50
+MAX_SESSION_LOSS_PCT = 1.00
+MAX_ROLLING_24H_LOSS_PCT = 1.00
+MAX_ROLLING_7D_LOSS_PCT = 3.00
+MAX_HIGH_WATER_DRAWDOWN_PCT = 5.00
+MAX_CONSECUTIVE_LOSSES = 3
+MAX_POSITIONS_PER_VENUE = 1
+MAX_TOTAL_POSITIONS = 2
+LEVERAGE_ENABLED = false
+MARTINGALE_ENABLED = false
+AVERAGING_DOWN_ENABLED = false
+ALLOW_SYNTHETIC_ONLY_PROTECTION_LIVE = false
+AUTO_LIVE_MODEL_PROMOTION = false
+
+Define percentages unambiguously: 0.25 means 0.25%, represented with explicit units in contracts. Define loss/drawdown denominators, reset/lock semantics, deposits/withdrawals, high-water marks, realised plus conservatively marked unrealised losses and pending-order risk. Gains must not quietly widen a previously approved day's absolute loss budget.
+
+Apply venue AND global rolling windows; midnight/market reopen/restart cannot erase breaches. A limit breach latches a durable lock requiring the approved review/re-arm workflow. Config changes require owner authentication, versioning and audit; no AI automatic loosening.
+
+All numbers are configurable within owner-approved hard envelopes. No live default is safe solely because it appears here.
+
+## 21. POSITION SIZING AND RISK APPROVAL LIFETIME
+
+Planned loss must include adverse entry/exit assumptions, stop distance, fees and slippage allowance, while acknowledging gaps can exceed the plan.
+
+Compute size as the minimum of constraints from per-trade loss budget, venue available cash, global/venue exposure, concentration, liquidity/participation and metadata limits. Reserve required cash/quantity and risk atomically before submission. Reject zero/invalid size; never increase size just to reach minimum notional.
+
+Risk approvals are short-lived, tamper-resistant, single-use decisions bound to account, venue, instrument, side, maximum quantity/notional, order/strategy/model/config versions and relevant account snapshot. Execution rechecks price freshness, reservations and approval expiry immediately before submission. A changed quantity/price outside bounds requires new approval.
+
+Use transactional constraints and fencing to prevent concurrent candidates spending the same cash or using the same risk budget. Redis locking alone is insufficient to prove financial correctness.
+
+## 22. DURABLE EXECUTION AND ORDER STATE MACHINES
+
+Persist Decision -> TradeIntent -> RiskDecision -> OrderPlan -> OrderEvent -> Fill -> PositionEvent -> LedgerPosting, all linked by correlation IDs and immutable versions.
+
+OrderPlan includes venue/account, instrument, side, quantity, limit/protection, time-in-force/expiry, stop/exit policy, maximum horizon, parent decision, expected costs, risk approval and stable internal logical order ID.
+
+States include PLANNED, RISK_APPROVED, SUBMITTING, ACKNOWLEDGED, PARTIALLY_FILLED, FILLED, CANCEL_PENDING, CANCELLED, REJECTED, EXPIRED, UNKNOWN and RECONCILIATION_REQUIRED. Preserve every event. Handle late fills, fills racing cancellation, duplicates and out-of-order webhooks without double-counting.
+
+Use transactional outbox/inbox patterns, durable unique constraints and idempotent event processing. A single active execution writer per venue/account requires a lease PLUS fencing/epoch checks to prevent split-brain orders after failover. A database write and an external order are not one atomic transaction; explicitly handle that gap.
+
+HTTP timeout is UNKNOWN, not FAILED. Query/reconcile before any placement retry. A tag is not automatically an exchange-enforced idempotency key. A client order ID is not proof that repeating a POST is safe.
+
+Give each logical order a unique durable ID and retain it throughout recovery. Apply venue-documented client-ID semantics. Never generate a fresh ID for a blind retry of an uncertain placement; never reuse an ID for a different order. If the provider rejects reuse or cannot reliably resolve ambiguity, lock the affected account/instrument and escalate instead of risking a duplicate.
+
+Prefer price-protected limits; model non-fills. Emergency marketable-limit/market orders require explicit capability, slippage bounds and policy. Respect all exchange/broker API and order-message limits, including cancels/modifications and reserved capacity for protective exits. No unlimited retry loops.
+
+## 23. PROTECTIVE STOPS AND EXIT RACES
+
+Before live entry, verify that the exact account/product supports the required protective mechanism. Do not infer SPOT stops/OCO from futures or margin documentation.
+
+A native broker/exchange-held stop differs fundamentally from a server-synthetic stop. Document trigger source, order type, price protection, gap risk, expiry, outage behaviour and whether it survives application failure. Stop-limit orders may not fill; stops do not guarantee exit price.
+
+Default live policy rejects entries when required native protection is unsupported/unverified. Synthetic-only protection is a separate owner-approved risk exception, never the silent fallback. For unsupported instruments remain paper-only.
+
+After partial fills, protect confirmed filled quantity promptly and reconcile remaining entry quantity. Handle native OCO where verified; otherwise implement and test cancellation/fill races without accidentally overselling. Spot sell quantity must not exceed confirmed bot-owned available assets after fees/reservations.
+
+Trail stops only under validated rules that do not widen approved risk. Never cancel a working stop first and assume its replacement will succeed. Implement safe amendment/replacement semantics using verified venue behaviour; if safe protection cannot be maintained, follow the preapproved risk-reduction policy and alert.
+
+## 24. POSITION AND EXIT MANAGEMENT
+
+Track owned quantity, fills, average cost, entry fees, realised/unrealised P&L, liquidation mark, stop/target, maximum holding time, MAE/MFE, protection status, entry strategy/model versions and ongoing reservations.
+
+Supported exits: hard stop, target, validated trailing/time exit, model invalidation under the pinned policy, regime change, liquidity shock, session cutoff and bounded emergency reduction. Do not require an AI prediction to approve a hard-risk exit.
+
+Pin strategy/model version for a position unless a separately validated migration policy applies. Model promotion must not silently change exit behaviour for existing holdings.
+
+For NSE intraday, stop new entries before a validated cutoff, leave time to cancel and flatten, and verify actual flat state. Do not rely on broker square-off as the normal mechanism or claim guaranteed flattening in a halt/circuit. Document residual overnight position and settlement/auction risks and escalation.
+
+Crypto needs horizon/time stops and continuous protection monitoring, not a fictional session close. Delisting/maintenance notices require predefined no-entry, wind-down and residual-inventory policies.
+
+## 25. EMERGENCY CONTROLS: HALT IS NOT BLIND LIQUIDATION
+
+Implement distinct commands:
+HALT_NEW_ENTRIES, PAUSE_VENUE, CANCEL_PENDING_ENTRIES, VERIFY_PROTECTION, REDUCE_EXISTING_EXPOSURE and GLOBAL_EMERGENCY_LOCK.
+
+Do not implement a kill switch as indiscriminately cancelling ALL orders, thereby deleting protective stops. Distinguish protective exits from risk-increasing entries. The safest action depends on venue reachability, fill certainty, remaining holdings, available liquidity and protection status.
+
+Ordinary risk rejection or a new-entry lock must not mechanically block all risk-reducing exits. Define a minimal independent deterministic emergency path that can cancel entries/protect or reduce VERIFIED existing exposure within strict account/quantity/price controls, even if prediction serving is unavailable. Never let it open a reverse/short position.
+
+If holdings/orders are unknown, prioritise querying/reconciliation and preserve native protection. Do not blindly liquidate stale quantities or remove protective orders. If the venue is unreachable, alert and maintain local durable incident state; never display CLOSED until confirmed by fills/reconciliation.
+
+Owner dashboard emergency actions require authentication and audit, with confirmations appropriate to urgency. Maintain an out-of-band broker-app/support runbook because server/API failure can prevent automated action. Always disclose residual/unprotected risk.
+
+## 26. RECONCILIATION, RESTART AND RECOVERY
+
+Reconcile at startup, periodically, after every uncertain mutation, reconnect, failover, metadata change affecting positions and process recovery. Compare paginated venue orders/trades/balances/positions against local events, reservations, ledger and strategy inventory. Handle eventual consistency and duplicate stream/poll evidence.
+
+Venue-confirmed fills/assets are authoritative for real holdings; retain local lineage and investigate mismatches rather than overwriting accounting history or assuming broker reports are infallible. Quarantine unexplained manual trades/external assets according to the approved ownership policy.
+
+Startup: load persistent locks/config -> establish writer fencing -> verify DB/clock/secrets/auth -> query venue state -> reconcile -> check protection -> connect/backfill feeds -> check freshness/models -> readiness. No new entries before successful account-level reconciliation.
+
+Do not resume from an old backup's ACTIVE flag. Recover into RECONCILING or LOCKED; reconstruct subsequent real venue activity before trading. Prove restore/replay does not resubmit old order intents.
+
+## 27. FAILURE POLICY AND RELIABILITY
+
+Test feed disconnects/staleness, missing sequence numbers, Socket.IO reconnects, Upstox protobuf decoding, clock drift, token expiry, API throttling, partial fills, fill-after-cancel, venue maintenance, duplicate webhooks, DB/Redis failure, disk-full, process crash, restart, network partitions and split-brain failover.
+
+CoinDCX Socket.IO version, channel/auth signatures and resubscription/snapshot logic must match current official requirements. Do not assume a generic WebSocket implementation is interchangeable. A stream without sequence support needs explicitly limited recovery semantics and authoritative snapshots.
+
+Stale data blocks new entries. Model/LLM failure cannot disable already configured hard protection. Account/ledger inconsistency locks the affected scope. Unknown global integrity locks all new exposure. Safe recovery is bounded, logged and does not reset risk breaches.
+
+Define measured SLOs, heartbeat/staleness thresholds, alert latency, recovery time and recovery point objectives in config. They are testable design goals, not guaranteed venue behaviour.
+
+## 28. MODEL REGISTRY, RETRAINING AND PROMOTION
+
+Collect labelled opportunity data across eligible market observations and rejected candidates, not only executed trades. Respect licensing/retention limits and clearly label counterfactual outcomes.
+
+Registry statuses: CANDIDATE, VALIDATING, PAPER_CHALLENGER, VALIDATED, APPROVED_CHAMPION, REJECTED, RETIRED. Store model/dataset/feature/label versions, training dates, parameters, all evaluation reports, artifact checksum, deployment history and approver.
+
+Automated data updates and candidate training are permitted offline within budgets. A losing trade does not cause immediate self-rewriting. Freeze validated strategy parameters during each declared evaluation interval.
+
+Live model/strategy promotion requires chronological out-of-sample, cost/stress, calibration, drift, paper and execution-compatibility evidence plus explicit owner approval. Default AUTO_LIVE_MODEL_PROMOTION=false. Never promote because training accuracy or one backtest is higher.
+
+Track feature/prediction/calibration drift, realised expectancy, execution deterioration, OOD conditions and missing inputs. Automatically pause a strategy on a predefined breach; do not grant arbitrary adaptive authority to increase size or loosen thresholds. Rollback must be versioned, audited and safe for open positions.
+
+Sign/checksum model artifacts; production must not load arbitrary untrusted pickles or research code. Research lacks live secrets and live broker network permissions.
+
+## 29. DATABASE AND AUDIT EVIDENCE
+
+Schema domains include users/sessions/RBAC, venues/accounts, credential metadata only, instruments/versioned universe, sessions, raw-event manifests, candles/depth, features, predictions/opportunities, model registry/training/validation, strategy/config versions, decisions/risk approvals, orders/events/fills, bot inventory, ledger/cost/tax records, account snapshots, reconciliation, incidents/notifications and audit logs.
+
+Choose explicit table ownership and one migration authority per schema; do not let NestJS and Python independently modify the same schema. Partition/compress high-volume data only when justified. Bound retention and storage growth.
+
+Use immutable/tamper-evident financial events, access controls and auditable corrections. Distinguish operational debug logs from financial records. Preserve sufficient source evidence to replay a decision, subject to provider terms and privacy obligations.
+
+Given a trade/decision ID, reproduce known-at-the-time data, features, models, config, cost estimate, risk approval, order requests/responses, fills, protection, exit and final ledger result. Historical replay must not use the newest model/config by accident.
+
+## 30. SECURITY AND NETWORK CONTROLS
+
+Use secure password hashing, strong sessions, MFA for admin/live/risk changes, RBAC, least privilege, HTTPS, CSRF/XSS controls, input validation, request throttling, dependency scanning and encrypted backups.
+
+Never expose broker/LLM/database/cloud secrets to browsers, prompts, analytics or logs. Provide .env.example with placeholders only. Use an approved secret store for deployment; keep research, paper, CI and live credentials separate. Support rotation/revocation and secret redaction tests.
+
+Validate webhooks using provider-supported authentication/signatures and replay controls where available; otherwise treat them as untrusted hints and confirm through authenticated venue queries. Signed outbound venue requests must be replay-safe under official timestamp/nonce semantics.
+
+The browser/control API submits authorised intents, never raw unrestricted broker requests. Execution requires the risk/capability/state-machine path. Constrain broker egress to approved infrastructure and destinations; LLM/news workers have no execution network authority.
+
+Live Upstox mutations must originate from the currently registered permitted IP(s). A random serverless deployment is not an execution host. Failover uses preapproved infrastructure and fencing, not a dynamic new IP. Verify actual broker acceptance before readiness without placing orders.
+
+## 31. INFRASTRUCTURE AND COST CONTROL
+
+Local Compose is the first deployment target. AWS Mumbai with approved static egress is a possible later target, not a required purchase. A 2-vCPU/4-GB machine is not automatically adequate for full-universe feeds, many ML models, training, databases and monitoring; measure resource use and isolate training first.
+
+Cap CPU/RAM/storage, feed subscriptions, API calls, LLM tokens and research experiments. Training cannot starve protective monitoring/execution. Estimate total recurring costs, including static IPv4/egress, backups and data charges, before provisioning. No unapproved paid features.
+
+Use health checks, bounded restart policies, structured JSON logs with decision/order correlation IDs, metrics, alerts, encrypted off-host backups and tested restore runbooks. Observe feed/inference/risk/order latency, API errors/limits, reconciliation lag, protection status, DB health, CPU/RAM/disk and cost budgets.
+
+A single host is a single point of failure. Do not call auto-restart high availability. Document residual risk and native venue protection. More elaborate redundancy is justified only by approved budgets and split-brain-safe tests.
+
+## 32. DASHBOARD AND REPORTS
+
+Build clear, functional screens, not attractive fake performance:
+- global and per-venue balances, available/locked cash, bot inventory and exposure;
+- gross/net-before-tax P&L, fees, withholding credits, cash movement, tax estimates and all-in operating cost;
+- qualified/rejected opportunities with reason codes and model uncertainty;
+- live orders including unknown/partial/reconciling states;
+- positions, protection type/status, stops/targets, horizon and residual risk;
+- charts from structured OHLCV with real fill/decision markers;
+- equity/drawdown and performance by venue, instrument, strategy, model, regime and time;
+- auth expiry, data freshness, health, risk locks, model drift and reconciliation;
+- backtest/paper/shadow/live evidence, live-readiness checklist and owner approvals;
+- separate pause, protect, reduce and emergency controls.
+
+Clearly separate actual live fills, paper fills, backtests and hypothetical missed opportunities. Display data as-of time, sample counts, metric methodology and unavailable fields. Never mix synthetic data into a live equity curve or advertise unrealised/gross returns as take-home profit.
+
+Reports: NSE post-session, crypto rolling-24h, weekly and monthly. Include starting/ending capital, deposits/withdrawals, P&L, fees, withholding, available cash, trades, rejected opportunities, protection/risk incidents, model changes, outages, reconciliation and operating costs. Provide structured CSV/JSON exports without secrets.
+
+## 33. TESTS AND NON-NEGOTIABLE INVARIANTS
+
+CI runs unit, property-based, integration, contract, deterministic replay, failure-injection, security, migration and UI smoke tests using mocks/sanitised fixtures only. Separate any opt-in read-only credential smoke tests; these must not create live mutations.
+
+Prove at minimum:
+1. No order without valid mode, owner activation, account capability and current risk approval.
+2. Risk REJECT/expiry/modified payload cannot submit new exposure.
+3. Concurrent candidates cannot overspend or over-reserve cash/risk.
+4. A kill lock blocks entries without cancelling protective exits by mistake.
+5. Emergency exits cannot oversell, short or reverse exposure.
+6. Duplicate signals/events and reconnects cannot duplicate fills/ledger postings/orders.
+7. Unknown submission results reconcile before any safe retry decision.
+8. Fill/cancel/stop/target races preserve correct quantity and protection.
+9. No future/open-candle/news-availability leakage and no cross-split preprocessing leakage.
+10. Fees, FX, TDS credits, settlement, reserves and final-tax estimates are not conflated.
+11. Tick/quantity/notional/rounding constraints always hold, including dust/fee assets.
+12. Restarts/backup restoration preserve locks and never replay old live submissions.
+13. Only the fenced execution leader can submit mutations.
+14. Native stop status and unprotected quantities are never hidden.
+15. Token expiry/read-only tokens, stale feeds and dependency outages fail safely.
+16. Venue isolation works, but shared global integrity failure blocks both.
+17. News prompt injection and model output cannot invoke broker tools or change risk config.
+18. Paper/research/CI credentials cannot reach live execution.
+19. Unrelated external holdings cannot be sold as bot positions.
+20. Live activation/model promotion cannot occur merely because elapsed time or a trade count was reached.
+
+Document tested and untested cases. Coverage percentages alone do not prove financial safety.
+
+## 34. EVIDENCE-BASED LIVE GATES
+
+Track software readiness, strategy evidence, operational readiness and legal/account readiness independently. Passing one does not imply the others.
+
+Required before requesting owner live approval:
+- verified official capabilities, account permissions, static-IP/auth/session obligations and applicable compliance;
+- passing execution/risk/ledger/reconciliation/restart/kill tests and completed incident/restore drills;
+- suitable historical out-of-sample coverage, cost/stress/sensitivity results and predeclared acceptance thresholds;
+- credible uncertainty-aware evidence of net edge, not just win rate or training accuracy;
+- shadow/paper evaluation using live-quality data and realistic fills/costs;
+- resource/cost feasibility, tax configuration, alerts, native protection and supervised canary plan;
+- sufficient capital for actual metadata/cost/risk constraints;
+- explicit owner acceptance of residual losses, manual authorisation needs and account-level limits.
+
+A provisional evaluation plan may require at least 60 calendar days and 100 paper trades per candidate strategy/venue, plus relevant NSE sessions and varied conditions, but these are administrative minimums only, NOT statistical proof or automatic permission. Predeclare a strategy-appropriate sample/horizon; extend it when observations are dependent or evidence is insufficient. Do not force trades to reach counts.
+
+If evidence is negative or inconclusive, keep PAPER/SHADOW and report why. Do not cherry-pick a shorter window, change criteria after the fact or unlock real trading to obtain exciting results.
+
+LIVE_CANARY, if separately approved, uses the smallest VALIDATED valid exposure permitted by cash/metadata/protection/risk limits, supervised incident monitoring and explicit stop/review criteria. If that size is unaffordable, stay paper-only. Scaling requires a later owner decision and live evidence; never increase size automatically after a winning streak.
+
+## 35. BUILD ORDER AND ACCEPTANCE DELIVERABLES
+
+Do not try to implement everything in one unverified pass. Use these phases, each with runnable code, tests and an honest status report:
+
+Phase 0: Repository inspection, existing-change preservation, scope/authority confirmation, official capability/compliance/budget feasibility, threat model and architecture decisions. No paid/live actions.
+
+Phase 1: Shared contracts, Decimal money types, modes, durable ledger/reservations, risk rules, order state machine, mock/paper adapters and deterministic tests. End-to-end synthetic trade lifecycle with no production credentials.
+
+Phase 2: Official instrument/session/history/read-only feeds, data quality, candle engine, persistent event lineage and restart/reconciliation tests. No live write path enabled.
+
+Phase 3: Baselines, point-in-time features/labels, leakage-safe backtesting, costs/withholding simulation, uncertainty and research reports.
+
+Phase 4: Shadow/paper scanner, strategy selection, protective-exit simulation, venue clocks, fault injection, basic usable dashboard and alerts.
+
+Phase 5: Validated optional ML/news features, model registry/challengers, drift, reports and cost-bounded training. Add complexity only if it beats simpler alternatives on declared criteria.
+
+Phase 6: Production-capable but disabled broker adapters, verified protection/rate/auth semantics, security hardening, fencing, backups, recovery/runbooks and acceptance evidence. Use mocks/sandbox/read-only checks, not real orders.
+
+Phase 7: Prepare a live-readiness report. Only after separate explicit owner approval and satisfied gates may an authorised operator configure/schedule a supervised canary. Do not auto-proceed to this stage during ordinary development.
+
+Recommended documents:
+README.md; ARCHITECTURE.md; IMPLEMENTATION_PLAN.md; REQUIREMENTS_TRACEABILITY.md;
+API_CAPABILITY_MATRIX.md; COMPLIANCE_CHECKLIST.md; FEASIBILITY_REPORT.md;
+THREAT_MODEL.md; DATA_AND_LICENSING.md; UPSTOX.md; COINDCX.md;
+FEATURES_AND_LABELS.md; RESEARCH_PROTOCOL.md; MODEL_VALIDATION.md;
+RISK_POLICY.md; EXECUTION_STATE_MACHINE.md; PROTECTION_AND_EXITS.md;
+LEDGER_AND_TAX.md; RECONCILIATION.md; SECURITY.md; DEPLOYMENT.md;
+OPERATIONS.md; INCIDENT_RUNBOOK.md; BACKUP_RESTORE.md;
+LIVE_TRADING_CHECKLIST.md; TEST_EVIDENCE.md; KNOWN_LIMITATIONS.md.
+
+Consolidate related docs where it improves maintainability, but retain traceability of every material requirement.
+
+## 36. DEVELOPMENT RULES AND WHAT TO DO FIRST
+
+Inspect the current repository and applicable project instructions before editing. Preserve unrelated work. Use a clean modular structure if the repository is empty. Do not require a huge microservice fleet before proving one correct trade lifecycle.
+
+Use placeholders, not real secrets. Clearly distinguish implemented/tested, implemented/not externally verified, capability unsupported, blocked and planned. Missing credentials or source access do not justify fake confirmations or fabricated profitable fixtures shown as evidence.
+
+Do not leave the delivered slice's critical money/risk logic as TODO/pass/hardcoded success. An unimplemented optional feature must be explicitly disabled and not included in readiness claims. Never claim the full platform is complete because a dashboard builds.
+
+Run formatting, lint/type checks, unit/integration/replay tests and build for every implemented slice. Report actual commands, outcomes and remaining blockers. Do not claim to have run inaccessible tests or promise a full production financial system in one response.
+
+Your FIRST response/work cycle must:
+1. Summarise repository structure and reusable components without exposing secrets.
+2. State that development defaults to PAPER and real-money actions are unauthorised.
+3. Identify source-verified capabilities, open questions and the INR 2,000 budget/capital constraints.
+4. Write architecture, capability/feasibility notes and a staged implementation checklist.
+5. Implement the smallest working local slice: typed contracts, mode guard, money/quantity logic, risk approval/rejection, durable mock order/fill/ledger lifecycle and tests.
+6. Demonstrate duplicate/unknown-order and insufficient-capital handling with synthetic fixtures clearly labelled.
+7. Report what actually works, what remains disabled and the next safe implementation step.
+
+Do not initiate real trading, create public services, open accounts, provision paid infrastructure or ask the user to paste keys into chat. If external approval is needed, stop only the affected action and continue safe local work where possible.
+
+Final principle: automate a controlled process, not an income promise. AI selects among uncertain opportunities; deterministic rules protect authority boundaries; venue-confirmed evidence establishes what actually happened; profitability must be measured honestly and can remain unproven.
+
+===================== END MASTER PROMPT =====================
+
+## REVIEW NOTES FOR THE OWNER
+
+The original prompt already included no-guarantee language, independent risk checks, uncertainty, abstention, idempotency and model validation. This revision retains those principles while consolidating repetition and correcting contradictions.
+
+Main changes:
+- Sets the actual intended starting capital to INR 2,000 TOTAL and separates project operating costs.
+- Removes any interpretation that INR 200,000/month is a guaranteed outcome or live acceptance target.
+- Makes paper/shadow stages and evidence gates explicit rather than treating working software as permission to trade.
+- Corrects indefinite-unattended assumptions by requiring broker-supported authentication and user action where necessary.
+- Separates profit, available cash, tax withheld/credits, estimated tax and infrastructure costs.
+- Requires verification of actual SPOT stop capabilities and rejects silent synthetic-stop fallback.
+- Fixes kill-switch, protective-order, stop-replacement and exit-race hazards.
+- Adds cash reservations, stable intent IDs, outbox/inbox, fencing and split-brain protection.
+- Adds first-seen news timestamps, untrusted-content boundaries and realistic missing-data behaviour.
+- Makes model deployment controlled, budget-aware and distinct from offline automated retraining.
+- Uses incremental tested delivery rather than requiring many expensive processes upfront.
+- Makes it explicit that this is a build prompt, not authorisation to place real orders.
+
+## OFFICIAL VERIFICATION STARTING POINTS
+
+Checked for this revision on 24 October 2026. These links are starting points, not a substitute for current account-specific, legal or tax review. Some official pages contain older and newer guidance; verify effective dates and exact product scope.
+
+1. Upstox Get Token: standard token validity described as until 03:30 the following morning.
+https://upstox.com/developer/api-documentation/get-token/
+
+2. Upstox Analytics Token: longer-lived read-only access; not permitted for trading operations.
+https://upstox.com/developer/api-documentation/analytics-token/
+
+3. Upstox Static IP configuration: orders accepted from registered IPs; IP updates can invalidate tokens.
+https://upstox.com/developer/api-documentation/appendix/my-apps-support-for-algo-trading-circular/
+
+4. CoinDCX API reference: spot endpoints, signing, rate limits, market metadata, client-order-ID queries and socket capabilities. Validate supported order types separately from derivatives examples.
+https://docs.coindcx.com/
+
+5. CoinDCX TDS calculation: describes withholding for INR sales and different crypto-to-crypto mechanics. Verify applicability and reconcile actual records.
+https://support.coindcx.com/articles/tax-deducted-at-source-tds/how-is-tds-calculated/6a578711de4d65eafa537189
+
+6. Income Tax Department TDS compliance FAQs: includes the transition for relevant transactions from 1 April 2026. Verify current provisions/form mappings rather than copying older section numbers.
+https://www.incometax.gov.in/iec/foportal/help/all-topics/e-filing-services/%20tds%20compliance-faq
+
+7. Income Tax Department ITR-2 FAQs: VDA reporting and taxation background; apply only to the relevant year/account after checking current law.
+https://www.incometax.gov.in/iec/foportal/help/FileITR-2Online-FAQ
+
+8. NSE retail-algo implementation standards, 5 May 2025. Check amendments/current broker implementation before relying on any threshold or exception.
+https://nsearchives.nseindia.com/content/circulars/INVG67858.pdf
+
+9. NSE 2026 system-audit framework: retail-algo authentication/IP/hosting/tagging/registration controls; verify latest applicable version.
+https://nsearchives.nseindia.com/content/circulars/INSP76769.pdf
+
+10. NSE data sharing and usage policy: licensing, permitted use and redistribution restrictions.
+https://www.nseindia.com/static/market-data/nse-data-policy
+
+This document is an engineering/research prompt, not personalised investment advice, legal approval or tax advice. No trades were placed and no platform was deployed in producing it.

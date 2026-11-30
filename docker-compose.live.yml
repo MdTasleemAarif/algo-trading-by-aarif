@@ -1,0 +1,38 @@
+# Optional independent supervisors. Use together with base + PostgreSQL files.
+# Both processes refuse to run unless TRADING_MODE is explicitly LIVE_CANARY/LIVE.
+x-live-environment: &live-environment
+  TRADING_MODE: ${TRADING_MODE:-PAPER}
+  DATABASE_URL: postgresql://${POSTGRES_USER:-trading}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-trading}
+  ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+  ALERT_ALLOWED_HOSTS: ${ALERT_ALLOWED_HOSTS:-}
+services:
+  supervisor-upstox:
+    profiles: [live]
+    build: ./services/trading-core
+    command: [python, -m, app.supervisor, --venue, UPSTOX]
+    environment:
+      <<: *live-environment
+      UPSTOX_ACCESS_TOKEN: ${UPSTOX_ACCESS_TOKEN:-}
+      UPSTOX_TOKEN_EXPIRES_AT: ${UPSTOX_TOKEN_EXPIRES_AT:-}
+      UPSTOX_STATIC_IP: ${UPSTOX_STATIC_IP:-}
+      UPSTOX_ALGO_NAME: ${UPSTOX_ALGO_NAME:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+  supervisor-coindcx:
+    profiles: [live]
+    build: ./services/trading-core
+    command: [python, -m, app.supervisor, --venue, COINDCX]
+    environment:
+      <<: *live-environment
+      COINDCX_API_KEY: ${COINDCX_API_KEY:-}
+      COINDCX_API_SECRET: ${COINDCX_API_SECRET:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]

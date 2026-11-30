@@ -1,0 +1,11 @@
+[Unit]
+Description=Check GitHub for an approved trading platform update
+
+[Timer]
+OnBootSec=60
+OnUnitInactiveSec=60
+Persistent=true
+Unit=arixa-deploy.service
+
+[Install]
+WantedBy=timers.target

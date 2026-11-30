@@ -1,0 +1,860 @@
+# Requires CloudNativePG 1.28+ and three distinct storage-capable nodes.
+# PAPER defaults; supervisor replicas remain zero until explicit live rollout.
+{
+  "apiVersion": "v1",
+  "kind": "Namespace",
+  "metadata": {
+    "name": "arixa-trading"
+  }
+}
+---
+{
+  "apiVersion": "postgresql.cnpg.io/v1",
+  "kind": "Cluster",
+  "metadata": {
+    "name": "platform-db",
+    "namespace": "arixa-trading"
+  },
+  "spec": {
+    "instances": 3,
+    "enableSuperuserAccess": false,
+    "bootstrap": {
+      "initdb": {
+        "database": "trading",
+        "owner": "trading"
+      }
+    },
+    "storage": {
+      "size": "20Gi"
+    },
+    "affinity": {
+      "podAntiAffinityType": "required"
+    },
+    "postgresql": {
+      "parameters": {
+        "synchronous_commit": "on",
+        "wal_level": "replica"
+      },
+      "synchronous": {
+        "method": "any",
+        "number": 1,
+        "dataDurability": "required",
+        "failoverQuorum": true
+      }
+    },
+    "resources": {
+      "requests": {
+        "cpu": "250m",
+        "memory": "512Mi"
+      },
+      "limits": {
+        "cpu": "2",
+        "memory": "2Gi"
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "trading-core",
+    "namespace": "arixa-trading"
+  },
+  "spec": {
+    "replicas": 2,
+    "selector": {
+      "matchLabels": {
+        "app": "trading-core"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "trading-core",
+          "arixa-component": "application"
+        }
+      },
+      "spec": {
+        "terminationGracePeriodSeconds": 45,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "runAsUser": 10001,
+          "fsGroup": 10001
+        },
+        "containers": [
+          {
+            "name": "trading-core",
+            "image": "arixa/trading-core:5.0.0",
+            "imagePullPolicy": "IfNotPresent",
+            "ports": [
+              {
+                "containerPort": 8000
+              }
+            ],
+            "readinessProbe": {
+              "httpGet": {
+                "path": "/health/ready",
+                "port": 8000
+              },
+              "initialDelaySeconds": 5,
+              "periodSeconds": 10
+            },
+            "livenessProbe": {
+              "tcpSocket": {
+                "port": 8000
+              },
+              "initialDelaySeconds": 15,
+              "periodSeconds": 20
+            },
+            "env": [
+              {
+                "name": "TRADING_MODE",
+                "value": "PAPER"
+              },
+              {
+                "name": "DATABASE_URL",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "platform-db-app",
+                    "key": "uri"
+                  }
+                }
+              },
+              {
+                "name": "PGSSLMODE",
+                "value": "verify-full"
+              },
+              {
+                "name": "PGSSLROOTCERT",
+                "value": "/etc/postgres-ca/ca.crt"
+              },
+              {
+                "name": "APP_ENV",
+                "value": "production"
+              },
+              {
+                "name": "ALLOWED_ORIGINS",
+                "value": "https://trading.example.com"
+              }
+            ],
+            "envFrom": [
+              {
+                "secretRef": {
+                  "name": "trading-secrets"
+                }
+              }
+            ],
+            "resources": {
+              "requests": {
+                "cpu": "100m",
+                "memory": "128Mi"
+              },
+              "limits": {
+                "cpu": "2",
+                "memory": "1Gi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "pg-ca",
+                "mountPath": "/etc/postgres-ca",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "pg-ca",
+            "secret": {
+              "secretName": "platform-db-ca"
+            }
+          }
+        ],
+        "affinity": {
+          "podAntiAffinity": {
+            "preferredDuringSchedulingIgnoredDuringExecution": [
+              {
+                "weight": 100,
+                "podAffinityTerm": {
+                  "topologyKey": "kubernetes.io/hostname",
+                  "labelSelector": {
+                    "matchLabels": {
+                      "app": "trading-core"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "api",
+    "namespace": "arixa-trading"
+  },
+  "spec": {
+    "replicas": 2,
+    "selector": {
+      "matchLabels": {
+        "app": "api"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "api",
+          "arixa-component": "application"
+        }
+      },
+      "spec": {
+        "terminationGracePeriodSeconds": 45,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "runAsUser": 10001,
+          "fsGroup": 10001
+        },
+        "containers": [
+          {
+            "name": "api",
+            "image": "arixa/trading-api:5.0.0",
+            "imagePullPolicy": "IfNotPresent",
+            "ports": [
+              {
+                "containerPort": 3001
+              }
+            ],
+            "readinessProbe": {
+              "httpGet": {
+                "path": "/health/ready",
+                "port": 3001
+              },
+              "initialDelaySeconds": 5,
+              "periodSeconds": 10
+            },
+            "livenessProbe": {
+              "tcpSocket": {
+                "port": 3001
+              },
+              "initialDelaySeconds": 15,
+              "periodSeconds": 20
+            },
+            "env": [
+              {
+                "name": "CORE_URL",
+                "value": "http://trading-core:8000"
+              },
+              {
+                "name": "PORT",
+                "value": "3001"
+              }
+            ],
+            "resources": {
+              "requests": {
+                "cpu": "100m",
+                "memory": "128Mi"
+              },
+              "limits": {
+                "cpu": "2",
+                "memory": "1Gi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            }
+          }
+        ],
+        "affinity": {
+          "podAntiAffinity": {
+            "preferredDuringSchedulingIgnoredDuringExecution": [
+              {
+                "weight": 100,
+                "podAffinityTerm": {
+                  "topologyKey": "kubernetes.io/hostname",
+                  "labelSelector": {
+                    "matchLabels": {
+                      "app": "api"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "web",
+    "namespace": "arixa-trading"
+  },
+  "spec": {
+    "replicas": 2,
+    "selector": {
+      "matchLabels": {
+        "app": "web"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "web",
+          "arixa-component": "application"
+        }
+      },
+      "spec": {
+        "terminationGracePeriodSeconds": 45,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "runAsUser": 10001,
+          "fsGroup": 10001
+        },
+        "containers": [
+          {
+            "name": "web",
+            "image": "arixa/trading-web:5.0.0",
+            "imagePullPolicy": "IfNotPresent",
+            "ports": [
+              {
+                "containerPort": 3000
+              }
+            ],
+            "readinessProbe": {
+              "httpGet": {
+                "path": "/",
+                "port": 3000
+              },
+              "initialDelaySeconds": 5,
+              "periodSeconds": 10
+            },
+            "livenessProbe": {
+              "tcpSocket": {
+                "port": 3000
+              },
+              "initialDelaySeconds": 15,
+              "periodSeconds": 20
+            },
+            "env": [
+              {
+                "name": "PORT",
+                "value": "3000"
+              },
+              {
+                "name": "HOSTNAME",
+                "value": "0.0.0.0"
+              },
+              {
+                "name": "NEXT_TELEMETRY_DISABLED",
+                "value": "1"
+              }
+            ],
+            "resources": {
+              "requests": {
+                "cpu": "100m",
+                "memory": "128Mi"
+              },
+              "limits": {
+                "cpu": "2",
+                "memory": "1Gi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            }
+          }
+        ],
+        "affinity": {
+          "podAntiAffinity": {
+            "preferredDuringSchedulingIgnoredDuringExecution": [
+              {
+                "weight": 100,
+                "podAffinityTerm": {
+                  "topologyKey": "kubernetes.io/hostname",
+                  "labelSelector": {
+                    "matchLabels": {
+                      "app": "web"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "supervisor-upstox",
+    "namespace": "arixa-trading"
+  },
+  "spec": {
+    "replicas": 0,
+    "selector": {
+      "matchLabels": {
+        "app": "supervisor-upstox"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "supervisor-upstox",
+          "arixa-component": "application"
+        }
+      },
+      "spec": {
+        "terminationGracePeriodSeconds": 45,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "runAsUser": 10001,
+          "fsGroup": 10001
+        },
+        "containers": [
+          {
+            "name": "supervisor-upstox",
+            "image": "arixa/trading-core:5.0.0",
+            "imagePullPolicy": "IfNotPresent",
+            "command": [
+              "python",
+              "-m",
+              "app.supervisor",
+              "--venue",
+              "UPSTOX"
+            ],
+            "env": [
+              {
+                "name": "TRADING_MODE",
+                "value": "PAPER"
+              },
+              {
+                "name": "DATABASE_URL",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "platform-db-app",
+                    "key": "uri"
+                  }
+                }
+              },
+              {
+                "name": "PGSSLMODE",
+                "value": "verify-full"
+              },
+              {
+                "name": "PGSSLROOTCERT",
+                "value": "/etc/postgres-ca/ca.crt"
+              }
+            ],
+            "envFrom": [
+              {
+                "secretRef": {
+                  "name": "upstox-secrets"
+                }
+              }
+            ],
+            "resources": {
+              "requests": {
+                "cpu": "100m",
+                "memory": "128Mi"
+              },
+              "limits": {
+                "cpu": "2",
+                "memory": "1Gi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "pg-ca",
+                "mountPath": "/etc/postgres-ca",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "pg-ca",
+            "secret": {
+              "secretName": "platform-db-ca"
+            }
+          }
+        ],
+        "affinity": {
+          "podAntiAffinity": {
+            "preferredDuringSchedulingIgnoredDuringExecution": [
+              {
+                "weight": 100,
+                "podAffinityTerm": {
+                  "topologyKey": "kubernetes.io/hostname",
+                  "labelSelector": {
+                    "matchLabels": {
+                      "app": "supervisor-upstox"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "supervisor-coindcx",
+    "namespace": "arixa-trading"
+  },
+  "spec": {
+    "replicas": 0,
+    "selector": {
+      "matchLabels": {
+        "app": "supervisor-coindcx"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "supervisor-coindcx",
+          "arixa-component": "application"
+        }
+      },
+      "spec": {
+        "terminationGracePeriodSeconds": 45,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "runAsUser": 10001,
+          "fsGroup": 10001
+        },
+        "containers": [
+          {
+            "name": "supervisor-coindcx",
+            "image": "arixa/trading-core:5.0.0",
+            "imagePullPolicy": "IfNotPresent",
+            "command": [
+              "python",
+              "-m",
+              "app.supervisor",
+              "--venue",
+              "COINDCX"
+            ],
+            "env": [
+              {
+                "name": "TRADING_MODE",
+                "value": "PAPER"
+              },
+              {
+                "name": "DATABASE_URL",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "platform-db-app",
+                    "key": "uri"
+                  }
+                }
+              },
+              {
+                "name": "PGSSLMODE",
+                "value": "verify-full"
+              },
+              {
+                "name": "PGSSLROOTCERT",
+                "value": "/etc/postgres-ca/ca.crt"
+              }
+            ],
+            "envFrom": [
+              {
+                "secretRef": {
+                  "name": "coindcx-secrets"
+                }
+              }
+            ],
+            "resources": {
+              "requests": {
+                "cpu": "100m",
+                "memory": "128Mi"
+              },
+              "limits": {
+                "cpu": "2",
+                "memory": "1Gi"
+              }
+            },
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "pg-ca",
+                "mountPath": "/etc/postgres-ca",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "pg-ca",
+            "secret": {
+              "secretName": "platform-db-ca"
+            }
+          }
+        ],
+        "affinity": {
+          "podAntiAffinity": {
+            "preferredDuringSchedulingIgnoredDuringExecution": [
+              {
+                "weight": 100,
+                "podAffinityTerm": {
+                  "topologyKey": "kubernetes.io/hostname",
+                  "labelSelector": {
+                    "matchLabels": {
+                      "app": "supervisor-coindcx"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "v1",
+  "kind": "Service",
+  "metadata": {
+    "name": "trading-core",
+    "namespace": "arixa-trading"
+  },
+  "spec": {
+    "selector": {
+      "app": "trading-core"
+    },
+    "ports": [
+      {
+        "port": 8000,
+        "targetPort": 8000
+      }
+    ],
+    "type": "ClusterIP"
+  }
+}
+---
+{
+  "apiVersion": "v1",
+  "kind": "Service",
+  "metadata": {
+    "name": "api",
+    "namespace": "arixa-trading"
+  },
+  "spec": {
+    "selector": {
+      "app": "api"
+    },
+    "ports": [
+      {
+        "port": 3001,
+        "targetPort": 3001
+      }
+    ],
+    "type": "ClusterIP"
+  }
+}
+---
+{
+  "apiVersion": "v1",
+  "kind": "Service",
+  "metadata": {
+    "name": "web",
+    "namespace": "arixa-trading"
+  },
+  "spec": {
+    "selector": {
+      "app": "web"
+    },
+    "ports": [
+      {
+        "port": 3000,
+        "targetPort": 3000
+      }
+    ],
+    "type": "ClusterIP"
+  }
+}
+---
+{
+  "apiVersion": "policy/v1",
+  "kind": "PodDisruptionBudget",
+  "metadata": {
+    "name": "trading-core",
+    "namespace": "arixa-trading"
+  },
+  "spec": {
+    "minAvailable": 1,
+    "selector": {
+      "matchLabels": {
+        "app": "trading-core"
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "policy/v1",
+  "kind": "PodDisruptionBudget",
+  "metadata": {
+    "name": "api",
+    "namespace": "arixa-trading"
+  },
+  "spec": {
+    "minAvailable": 1,
+    "selector": {
+      "matchLabels": {
+        "app": "api"
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "policy/v1",
+  "kind": "PodDisruptionBudget",
+  "metadata": {
+    "name": "web",
+    "namespace": "arixa-trading"
+  },
+  "spec": {
+    "minAvailable": 1,
+    "selector": {
+      "matchLabels": {
+        "app": "web"
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "policy/v1",
+  "kind": "PodDisruptionBudget",
+  "metadata": {
+    "name": "supervisor-upstox",
+    "namespace": "arixa-trading"
+  },
+  "spec": {
+    "minAvailable": 1,
+    "selector": {
+      "matchLabels": {
+        "app": "supervisor-upstox"
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "policy/v1",
+  "kind": "PodDisruptionBudget",
+  "metadata": {
+    "name": "supervisor-coindcx",
+    "namespace": "arixa-trading"
+  },
+  "spec": {
+    "minAvailable": 1,
+    "selector": {
+      "matchLabels": {
+        "app": "supervisor-coindcx"
+      }
+    }
+  }
+}
+---
+{
+  "apiVersion": "networking.k8s.io/v1",
+  "kind": "Ingress",
+  "metadata": {
+    "name": "trading",
+    "namespace": "arixa-trading"
+  },
+  "spec": {
+    "tls": [
+      {
+        "hosts": [
+          "trading.example.com"
+        ],
+        "secretName": "trading-tls"
+      }
+    ],
+    "rules": [
+      {
+        "host": "trading.example.com",
+        "http": {
+          "paths": [
+            {
+              "path": "/",
+              "pathType": "Prefix",
+              "backend": {
+                "service": {
+                  "name": "web",
+                  "port": {
+                    "number": 3000
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

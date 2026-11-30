@@ -1,0 +1,168 @@
+"""Durable records and audit chain shared by all application processes."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import sqlite3
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+from urllib.parse import unquote, urlparse
+
+
+def database_binding(database_url: str) -> str:
+    parsed = urlparse(database_url)
+    hostname = (parsed.hostname or "").lower()
+    project = None
+    if hostname.startswith("db.") and hostname.endswith(".supabase.co"):
+        project = hostname.split(".")[1]
+    elif hostname.endswith(".pooler.supabase.com") and "." in unquote(parsed.username or ""):
+        project = unquote(parsed.username).rsplit(".", 1)[1]
+    if project:
+        identity = f"supabase:{project.lower()}/{unquote(parsed.path.lstrip('/'))}"
+        return hashlib.sha256(identity.encode()).hexdigest()
+    identity = f"{parsed.hostname}:{parsed.port or 5432}/{unquote(parsed.path.lstrip('/'))}"
+    return hashlib.sha256(identity.encode()).hexdigest()
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False, default=str)
+
+
+class Transaction:
+    def __init__(self, connection: Any, postgres: bool) -> None:
+        self.connection = connection
+        self.postgres = postgres
+
+    def sql(self, query: str, args: tuple = ()):
+        return self.connection.execute(query.replace("?", "%s") if self.postgres else query, args)
+
+    def get(self, collection: str, key: str, default: Any = None) -> Any:
+        row = self.sql("SELECT body FROM platform_records WHERE collection=? AND record_key=?", (collection, key)).fetchone()
+        return json.loads(row[0]) if row else copy.deepcopy(default)
+
+    def put(self, collection: str, key: str, value: Any) -> None:
+        self.sql("INSERT INTO platform_records(collection,record_key,body) VALUES(?,?,?) ON CONFLICT(collection,record_key) DO UPDATE SET body=excluded.body", (collection, key, canonical(value)))
+
+    def delete(self, collection: str, key: str) -> None:
+        self.sql("DELETE FROM platform_records WHERE collection=? AND record_key=?", (collection, key))
+
+    def all(self, collection: str) -> list[dict]:
+        return [json.loads(row[0]) for row in self.sql("SELECT body FROM platform_records WHERE collection=? ORDER BY record_key", (collection,)).fetchall()]
+
+    def event(self, actor: str, action: str, payload: dict) -> dict:
+        head = self.get("meta", "audit", {"seq": 0, "hash": "0" * 64})
+        record = {"seq": head["seq"] + 1, "ts": now(), "actor": actor, "action": action, "payload": payload, "previous_hash": head["hash"]}
+        record["hash"] = hashlib.sha256(canonical(record).encode()).hexdigest()
+        self.put("audit", f"{record['seq']:016d}", record)
+        self.put("meta", "audit", {"seq": record["seq"], "hash": record["hash"]})
+        return record
+
+
+class Store:
+    """Serialize money mutations with SQLite or a shared PostgreSQL lock.
+
+    Financial state is durable, never dependent on a process-local dictionary.
+    PostgreSQL advisory transaction locks fence concurrent application writers.
+    """
+
+    def __init__(self, path: str = "data/platform.db", database_url: str = "", *, initialize: bool = True) -> None:
+        self.path = path
+        self.database_url = database_url
+        self.lock = threading.RLock()
+        self.postgres = bool(database_url)
+        self.binding = database_binding(database_url) if self.postgres else hashlib.sha256(str(Path(path).resolve()).encode()).hexdigest()
+        if not initialize:
+            if not self.postgres:
+                raise ValueError("Uninitialized stores require PostgreSQL")
+            return
+        if not self.postgres:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        with self._connection() as connection:
+            if self.postgres:
+                connection.execute("SELECT pg_advisory_xact_lock(74012639)")
+            connection.execute("CREATE TABLE IF NOT EXISTS platform_records(collection TEXT NOT NULL,record_key TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(collection,record_key))")
+            if self.postgres:
+                # Supabase may expose public-schema tables through its Data API.
+                # The backend connects as the table owner; anonymous API roles
+                # must not be able to read sessions, password hashes or funds.
+                connection.execute("ALTER TABLE platform_records ENABLE ROW LEVEL SECURITY")
+            connection.commit()
+        if not self.postgres:
+            os.chmod(path, 0o600)
+
+    @contextmanager
+    def _connection(self):
+        if self.postgres:
+            import psycopg
+            settings = {key: os.environ[variable] for key, variable in (("sslmode", "PGSSLMODE"), ("sslrootcert", "PGSSLROOTCERT")) if os.getenv(variable)}
+            connection = psycopg.connect(self.database_url, connect_timeout=10, **settings)
+        else:
+            connection = sqlite3.connect(self.path, timeout=30)
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("PRAGMA synchronous=FULL")
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    @contextmanager
+    def transaction(self, write: bool = True) -> Iterator[Transaction]:
+        with self.lock, self._connection() as connection:
+            try:
+                if self.postgres:
+                    connection.execute("BEGIN")
+                    if write:
+                        connection.execute("SELECT pg_advisory_xact_lock(74012639)")
+                else:
+                    connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                yield Transaction(connection, self.postgres)
+                connection.commit()
+            except BaseException:
+                connection.rollback()
+                raise
+
+    def read(self, collection: str, key: str, default: Any = None) -> Any:
+        with self.transaction(False) as tx:
+            return tx.get(collection, key, default)
+
+    def list(self, collection: str) -> list[dict]:
+        with self.transaction(False) as tx:
+            return tx.all(collection)
+
+    def integrity(self) -> dict:
+        previous = "0" * 64
+        sequence = 0
+        with self.transaction(False) as tx:
+            if self.postgres and tx.sql("SELECT to_regclass('platform_records')").fetchone()[0] is None:
+                return {"healthy": True, "events": 0, "hash": previous}
+            records = tx.all("audit")
+            head = tx.get("meta", "audit", {"seq": 0, "hash": previous})
+            for item in records:
+                original = dict(item)
+                digest = original.pop("hash")
+                sequence += 1
+                if item["seq"] != sequence or item["previous_hash"] != previous or hashlib.sha256(canonical(original).encode()).hexdigest() != digest:
+                    return {"healthy": False, "reason": "AUDIT_CHAIN_BROKEN", "seq": sequence}
+                previous = digest
+            valid = head == {"seq": sequence, "hash": previous}
+        return {"healthy": valid, "events": sequence, "hash": previous}
+
+    def backup(self, destination: str) -> None:
+        if self.postgres:
+            raise ValueError("Use pg_dump for a consistent PostgreSQL backup")
+        with self.lock, self._connection() as source:
+            target = sqlite3.connect(destination)
+            try:
+                source.backup(target)
+            finally:
+                target.close()
+        os.chmod(destination, 0o600)

@@ -1,0 +1,83 @@
+# Optional daily encrypted native backup. Suspended until host storage/key review.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: encrypted-backups
+  namespace: arixa-trading
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: platform-postgres-backup
+  namespace: arixa-trading
+spec:
+  schedule: "17 2 * * *"
+  timeZone: Etc/UTC
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app: platform-postgres-backup
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            fsGroup: 10001
+          containers:
+            - name: encrypted-native-backup
+              image: arixa/trading-backup:5.0.0
+              command: [python, -m, app.pg_backup_job]
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: platform-db-app
+                      key: uri
+                - name: PGSSLMODE
+                  value: verify-full
+                - name: PGSSLROOTCERT
+                  value: /etc/postgres-ca/ca.crt
+                - name: PG_BACKUP_DIRECTORY
+                  value: /backups
+                - name: BACKUP_ENCRYPTION_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: backup-secrets
+                      key: BACKUP_ENCRYPTION_KEY
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+                - name: pg-ca
+                  mountPath: /etc/postgres-ca
+                  readOnly: true
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: "1"
+                  memory: 1Gi
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: encrypted-backups
+            - name: pg-ca
+              secret:
+                secretName: platform-db-ca

@@ -1,0 +1,140 @@
+name: arixa-cloud-backend
+
+x-logging: &bounded-logs
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+# Persistent backend for a Supabase database and a Vercel-hosted dashboard.
+# Run this on an always-on host whose outbound IP is registered with the broker.
+# The live supervisors are profile-gated and remain off unless explicitly started.
+services:
+  trading-core:
+    logging: *bounded-logs
+    image: arixa-cloud-backend-trading-core:${DEPLOYMENT_REVISION:-local}
+    build: ./services/trading-core
+    env_file: .env
+    environment:
+      APP_ENV: production
+      TRADING_MODE: ${TRADING_MODE:-PAPER}
+      DATABASE_URL: ${DATABASE_URL:?Set the Supabase Postgres connection string}
+      PGSSLMODE: ${PGSSLMODE:-require}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set the deployed HTTPS dashboard origin}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Set a persistent application encryption key}
+      PLATFORM_DB_PATH: /app/data/platform.db
+      DEPLOYMENT_REVISION: ${DEPLOYMENT_REVISION:-unversioned}
+    expose: ['8000']
+    volumes: ['backend_state:/app/data', './certs:/app/certs:ro']
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+
+  api:
+    logging: *bounded-logs
+    image: arixa-cloud-backend-api:${DEPLOYMENT_REVISION:-local}
+    build: ./apps/api
+    environment:
+      CORE_URL: http://trading-core:8000
+      PORT: '3001'
+      APP_ENV: production
+    expose: ['3001']
+    depends_on:
+      trading-core:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3001/health',{signal:AbortSignal.timeout(5000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 7s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+
+  caddy:
+    logging: *bounded-logs
+    image: caddy:2-alpine
+    environment:
+      BACKEND_DOMAIN: ${BACKEND_DOMAIN:?Set the public backend DNS hostname}
+    ports: ['80:80', '443:443']
+    volumes:
+      - ./infra/Caddyfile.supabase:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [api]
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+
+  postgres-backup:
+    logging: *bounded-logs
+    image: arixa-cloud-backend-postgres-backup:${DEPLOYMENT_REVISION:-local}
+    profiles: [backup]
+    build:
+      context: ./services/trading-core
+      dockerfile: Dockerfile.backup
+    command: [python, -m, app.pg_backup_job]
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set the Supabase application connection string}
+      BACKUP_DATABASE_URL: ${BACKUP_DATABASE_URL:-}
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
+      PGSSLMODE: ${PGSSLMODE:-require}
+      PG_BACKUP_DIRECTORY: /backups
+    volumes: ['./backups:/backups', './certs:/app/certs:ro']
+    restart: 'no'
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+
+  supervisor-upstox:
+    logging: *bounded-logs
+    image: arixa-cloud-backend-trading-core:${DEPLOYMENT_REVISION:-local}
+    profiles: [live]
+    build: ./services/trading-core
+    command: [python, -m, app.supervisor, --venue, UPSTOX]
+    env_file: .env
+    environment:
+      APP_ENV: production
+      TRADING_MODE: ${TRADING_MODE:-PAPER}
+      DATABASE_URL: ${DATABASE_URL:?Set the Supabase Postgres connection string}
+      PGSSLMODE: ${PGSSLMODE:-require}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Set a persistent application encryption key}
+    volumes: ['./certs:/app/certs:ro']
+    depends_on:
+      trading-core:
+        condition: service_healthy
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+
+  supervisor-coindcx:
+    logging: *bounded-logs
+    image: arixa-cloud-backend-trading-core:${DEPLOYMENT_REVISION:-local}
+    profiles: [live]
+    build: ./services/trading-core
+    command: [python, -m, app.supervisor, --venue, COINDCX]
+    env_file: .env
+    environment:
+      APP_ENV: production
+      TRADING_MODE: ${TRADING_MODE:-PAPER}
+      DATABASE_URL: ${DATABASE_URL:?Set the Supabase Postgres connection string}
+      PGSSLMODE: ${PGSSLMODE:-require}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Set a persistent application encryption key}
+    volumes: ['./certs:/app/certs:ro']
+    depends_on:
+      trading-core:
+        condition: service_healthy
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+
+volumes:
+  backend_state:
+  caddy_data:
+  caddy_config:

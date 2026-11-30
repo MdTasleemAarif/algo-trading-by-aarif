@@ -1,0 +1,80 @@
+name: arixa-trading-research
+services:
+  trading-core:
+    build: ./services/trading-core
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      TRADING_MODE: ${TRADING_MODE:-PAPER}
+      PLATFORM_DB_PATH: /app/data/platform.db
+      DATABASE_URL: ${DATABASE_URL:-}
+      PGSSLMODE: ${PGSSLMODE:-prefer}
+      PGSSLROOTCERT: ${PGSSLROOTCERT:-}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      UPSTOX_ACCESS_TOKEN: ${UPSTOX_ACCESS_TOKEN:-}
+      UPSTOX_TOKEN_EXPIRES_AT: ${UPSTOX_TOKEN_EXPIRES_AT:-}
+      UPSTOX_STATIC_IP: ${UPSTOX_STATIC_IP:-}
+      UPSTOX_ALGO_NAME: ${UPSTOX_ALGO_NAME:-}
+      COINDCX_API_KEY: ${COINDCX_API_KEY:-}
+      COINDCX_API_SECRET: ${COINDCX_API_SECRET:-}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-}
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
+      ENCRYPTED_BACKUP_DIRECTORY: ${ENCRYPTED_BACKUP_DIRECTORY:-}
+      NEWS_ENABLED: ${NEWS_ENABLED:-false}
+      NEWS_FEED_URL: ${NEWS_FEED_URL:-}
+      NEWS_ALLOWED_HOSTS: ${NEWS_ALLOWED_HOSTS:-}
+      NEWS_API_KEY: ${NEWS_API_KEY:-}
+      LLM_ENDPOINT: ${LLM_ENDPOINT:-}
+      LLM_ALLOWED_HOSTS: ${LLM_ALLOWED_HOSTS:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_DAILY_BUDGET_INR: ${LLM_DAILY_BUDGET_INR:-0}
+      LLM_MAX_REQUEST_COST_INR: ${LLM_MAX_REQUEST_COST_INR:-1}
+      LLM_DAILY_REQUEST_LIMIT: ${LLM_DAILY_REQUEST_LIMIT:-10}
+      AUTO_RETRAIN_ENABLED: ${AUTO_RETRAIN_ENABLED:-false}
+      AUTO_RETRAIN_FAMILY: ${AUTO_RETRAIN_FAMILY:-linear}
+      REFERENCE_FEED_ENABLED: ${REFERENCE_FEED_ENABLED:-false}
+      REFERENCE_FEED_URL: ${REFERENCE_FEED_URL:-}
+      REFERENCE_ALLOWED_HOSTS: ${REFERENCE_ALLOWED_HOSTS:-}
+      REFERENCE_API_KEY: ${REFERENCE_API_KEY:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_ALLOWED_HOSTS: ${ALERT_ALLOWED_HOSTS:-}
+    ports: ['127.0.0.1:8000:8000']
+    volumes: ['paper_state:/app/data']
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+  api:
+    build: ./apps/api
+    environment:
+      CORE_URL: http://trading-core:8000
+      PORT: '3001'
+    ports: ['127.0.0.1:3001:3001']
+    depends_on:
+      trading-core:
+        condition: service_healthy
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+  web:
+    build:
+      context: ./apps/web
+      args:
+        CORE_API_URL: http://api:3001
+    environment:
+      PORT: '3000'
+      HOSTNAME: 0.0.0.0
+      NEXT_TELEMETRY_DISABLED: '1'
+    ports: ['127.0.0.1:3000:3000']
+    depends_on: [api]
+    restart: unless-stopped
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+volumes:
+  paper_state:
