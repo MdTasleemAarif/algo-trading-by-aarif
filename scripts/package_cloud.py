@@ -14,7 +14,7 @@ from source_integrity import check_sources
 ROOT = Path(__file__).resolve().parents[1]
 DIRECTORIES = ("apps", "services", "scripts", "infra", "docs")
 EXCLUDED_DIRECTORIES = {"node_modules", ".next", ".vercel", "dist", "__pycache__", ".venv", ".git", ".ssh", ".pytest_cache", "data", "backups", "artifacts", "test-results", "playwright-report"}
-ROOT_FILES = (".env.example", ".gitignore", "docker-compose.supabase.yml", "README.md", "START_HERE.md", "ADVANCED_GUIDE.md")
+ROOT_FILES = (".env.example", ".gitignore", "package.json", "docker-compose.supabase.yml", "README.md", "START_HERE.md", "ADVANCED_GUIDE.md")
 EXCLUDED_SUFFIXES = {".pyc", ".pyo", ".db", ".sqlite", ".log", ".pem", ".key", ".crt", ".p12", ".tsbuildinfo"}
 
 

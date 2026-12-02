@@ -4,6 +4,18 @@ A runnable trading research, paper simulation and gated live-execution platform 
 
 ## Run locally
 
+To start just the dashboard from the project root (Node.js 22+):
+
+```bash
+npm --prefix apps/web ci
+npm run dev
+```
+
+Open http://localhost:3000. This starts the frontend and reads only `CORE_API_URL`
+from the root `.env`; it does not start the Python core or API gateway. Production
+backend origin restrictions still apply to local browser requests. Use the
+[hosted dashboard](https://algo-trading-by-aarif.vercel.app) for the configured cloud login.
+
 Install Python 3.12 and Node.js 22+, extract the ZIP, enter `ai-trading-platform`, then run:
 
 ```bash

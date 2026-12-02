@@ -9,13 +9,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DIRECTORIES = ("services", "apps", "scripts", "infra", ".github")
 SKIP = {"node_modules", ".next", ".vercel", "dist", "__pycache__", ".venv", ".git"}
-EXTENSIONS = {".py", ".ts", ".tsx", ".json", ".yaml", ".yml", ".sql"}
+EXTENSIONS = {".py", ".mjs", ".ts", ".tsx", ".json", ".yaml", ".yml", ".sql"}
 
 
 def check_sources(root: Path = ROOT) -> dict:
     failures = []
     checked = 0
     paths = []
+    if (root / "package.json").is_file():
+        paths.append(root / "package.json")
     for directory in DIRECTORIES:
         for base, folders, names in os.walk(root / directory):
             folders[:] = [folder for folder in folders if folder not in SKIP]

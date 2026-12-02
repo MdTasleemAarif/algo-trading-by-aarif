@@ -1,0 +1,15 @@
+{
+  "name": "algo-trading-by-aarif",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node scripts/run_web.mjs dev",
+    "dev:web": "node scripts/run_web.mjs dev",
+    "build:web": "node scripts/run_web.mjs build",
+    "start:web": "node scripts/run_web.mjs start",
+    "lint:web": "npm --prefix apps/web run lint"
+  }
+}
