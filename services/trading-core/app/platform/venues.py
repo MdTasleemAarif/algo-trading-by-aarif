@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from app.adapters.coindcx import CoinDCXAdapter
 from app.adapters.upstox import UpstoxAdapter
 from app.domain.types import Venue
-from app.platform.contracts import TradingError, aware, money
+from app.platform.contracts import ACTIVE_ORDERS, TradingError, aware, money
 from app.platform.engine import TradingPlatform
 from app.platform.research import TIMEFRAMES, dataset, import_candles, model_predict
 from app.platform.store import canonical, now
@@ -243,8 +243,9 @@ class VenueService:
                 bids, asks = q.get("bids", {}), q.get("asks", {})
                 if not bids or not asks:
                     raise TradingError("EXECUTABLE_BOOK_REQUIRED")
-                bid, ask = max(map(Decimal, bids)), min(map(Decimal, asks))
-                quantity = min(money(bids[str(bid)]), money(asks[str(ask)]))
+                bid_key, ask_key = max(bids, key=Decimal), min(asks, key=Decimal)
+                bid, ask = Decimal(bid_key), Decimal(ask_key)
+                quantity = min(money(bids[bid_key]), money(asks[ask_key]))
                 timestamp = q.get("timestamp") or q.get("ts")
                 if not timestamp:
                     # An undated REST snapshot cannot prove exchange freshness.
@@ -287,6 +288,8 @@ class AutomationWorker:
             return await self._run_once()
 
     async def _run_once(self) -> dict:
+        if hasattr(self.platform, "execution_mode"):
+            self.platform.execution_mode.sync()
         try:
             self.leadership.acquire()
         except TradingError:
@@ -304,19 +307,36 @@ class AutomationWorker:
                     tx.put("worker_status","auxiliary",{"healthy":False,"ts":now(),"error":getattr(exc,"code",type(exc).__name__)})
         config = self.store.read("configuration", "automation", {"enabled": False, "watchlist": []})
         outcomes = []
-        if not config["enabled"]:
-            return {"enabled": False, "outcomes": []}
-        for item in config["watchlist"][:10]:
+        watchlist = []
+        if self.platform.mode.value == "PAPER":
+            exposed = [p for p in self.store.list("positions") if money(p["quantity"]) > 0]
+            exposed += [o for o in self.store.list("orders") if o["status"] in ACTIVE_ORDERS]
+            watchlist.extend({"venue":r["venue"],"instrument_id":r["instrument_id"],"timeframe":"15m"} for r in exposed)
+        if config["enabled"]:
+            watchlist.extend(config["watchlist"])
+        unique = {}
+        for item in watchlist:
+            unique.setdefault((item["venue"],item["instrument_id"]), item)
+        watchlist = list(unique.values())
+        for item in watchlist[:10]:
             self.leadership.acquire()
             venue, instrument, timeframe = item["venue"], item["instrument_id"], item.get("timeframe", "15m")
             try:
                 if venue == "UPSTOX":
                     await self.venues.calendar()
                 await self.venues.quote(venue, instrument)
+                if not config["enabled"]:
+                    outcomes.append({"venue":venue,"instrument":instrument,"decision":"MONITOR_ONLY","reason":"NEW_AUTOMATIC_ENTRIES_PAUSED"})
+                    continue
                 latest_rows = dataset(self.store, venue, instrument, timeframe)
                 if not latest_rows or (datetime.now(timezone.utc) - aware(latest_rows[-1]["available_at"])).total_seconds() > TIMEFRAMES.get(timeframe, 900):
                     today = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
                     await self.venues.backfill(venue, instrument, timeframe, "automation", today, today)
+                if self.platform.mode.value == "PAPER" and venue == "UPSTOX":
+                    session = self.store.read("market_sessions", datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(), {})
+                    if not session or not aware(session["entry_start"]) <= datetime.now(timezone.utc) < aware(session["entry_end"]):
+                        outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":"MARKET_CLOSED_OR_ENTRY_WINDOW_CLOSED"})
+                        continue
                 if self.platform.mode.value in {"LIVE","LIVE_CANARY"}:
                     if self.deployment is None:
                         raise TradingError("LIVE_PLANNER_UNAVAILABLE")
@@ -328,8 +348,16 @@ class AutomationWorker:
                     continue
                 model = models[-1]
                 rows = dataset(self.store, venue, instrument, timeframe)
+                window = rows[-40:]
+                if venue == "COINDCX" and any((aware(b["ts"])-aware(a["ts"])).total_seconds()!=TIMEFRAMES[timeframe] for a,b in zip(window,window[1:])):
+                    outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":"MISSING_OR_DUPLICATE_CANDLES"})
+                    continue
                 if not rows or (datetime.now(timezone.utc) - aware(rows[-1]["available_at"])).total_seconds() > TIMEFRAMES[timeframe] * 2:
-                    outcomes.append({"venue": venue, "decision": "NO_TRADE", "reason": "STALE_FEATURES"})
+                    outcomes.append({"venue": venue, "instrument": instrument, "decision": "NO_TRADE", "reason": "STALE_FEATURES"})
+                    continue
+                request_id = f'{model["id"]}:{rows[-1]["ts"]}'
+                if self.store.read("requests", request_id):
+                    outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":"BAR_ALREADY_EVALUATED"})
                     continue
                 prediction = model_predict(model, rows)
                 from app.platform.news_pipeline import news_guard
@@ -337,33 +365,60 @@ class AutomationWorker:
                 with self.store.transaction() as tx:
                     tx.put("drift",f'{venue}:{instrument}:{model["id"]}',{"venue":venue,"instrument_id":instrument,"model_id":model["id"],"ts":now(),"ood":prediction["ood"],"max_standard_deviations":prediction["drift_max_standard_deviations"],"news_guard":news})
                 if news["blocked"]:
-                    outcomes.append({"venue":venue,"decision":"NO_TRADE",**news})
+                    outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE",**news})
                     continue
-                if prediction["ood"] or prediction["probability_net_positive"] < 0.6 or prediction["expected_net_return_pct"] < 0.15:
-                    outcomes.append({"venue": venue, "decision": "NO_TRADE", "reason": "NO_VALIDATED_EDGE", "prediction": prediction})
+                policy = self.store.read("configuration", "risk")
+                from app.platform.signal_validation import validate_signal
+                signal = validate_signal(prediction,policy)
+                if "INVALID_MODEL_OUTPUT" in signal["blockers"]:
+                    raise TradingError("INVALID_MODEL_OUTPUT")
+                if not signal["eligible"]:
+                    outcomes.append({"venue": venue, "instrument": instrument, "decision": "NO_TRADE", "reason": "NO_VALIDATED_EDGE", "prediction": prediction, "signal_validation":signal})
                     continue
                 if self.platform.mode.value == "SHADOW":
-                    outcomes.append({"venue": venue, "decision": "SHADOW_ONLY", "prediction": prediction})
+                    outcomes.append({"venue": venue, "instrument": instrument, "decision": "SHADOW_ONLY", "prediction": prediction, "signal_validation":signal})
                     continue
                 quote = self.store.read("quotes", f"{venue}:{instrument}")
                 info = self.store.read("instruments", f"{venue}:{instrument}")
+                if self.platform.mode.value != "PAPER":
+                    outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":"PAPER_MODE_REQUIRED"})
+                    continue
                 from app.platform.contracts import floor_step
                 tick = money(info["tick_size"])
                 price = floor_step(money(quote["ask"]) * Decimal("1.001"), tick) + tick
                 from app.platform.execution_learning import advise
                 execution=advise(self.store,venue,instrument,quote,Decimal("1000")/price,price)
                 if execution["reject"]:
-                    outcomes.append({"venue":venue,"decision":"NO_TRADE","reason":execution["reason"]})
+                    outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":execution["reason"]})
                     continue
                 price=money(execution["limit_price"])
-                result = self.platform.request_entry({"venue": venue, "instrument_id": instrument, "request_id": f'{model["id"]}:{rows[-1]["ts"]}', "limit_price": str(price), "quantity": execution["quantity"], "stop_price": str(floor_step(price * Decimal("0.995"), tick)), "target_price": str(floor_step(price * Decimal("1.01"), tick)), "strategy_version": "validated-paper-model-thresholds-1", "model_version": model["id"]})
+                stop = floor_step(price * Decimal("0.995"), tick)
+                target = floor_step(price * Decimal("1.01"), tick)
+                if not 0 < stop < price < target:
+                    outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":"TICK_SIZE_TOO_LARGE_FOR_STOP"})
+                    continue
+                result = self.platform.request_entry({"venue": venue, "instrument_id": instrument, "request_id": request_id, "limit_price": str(price), "quantity": execution["quantity"], "stop_price": str(stop), "target_price": str(target), "strategy_version": "validated-paper-model-thresholds-1", "model_version": model["id"]})
+                result = {**result, "prediction":prediction, "signal_validation":signal}
                 outcomes.append(result)
             except Exception as exc:
                 # Preserve the other venue's processing, with no secret-bearing URL/error text.
                 outcomes.append({"venue": venue, "instrument": instrument, "decision": "NO_TRADE", "reason": getattr(exc, "code", type(exc).__name__)})
-        report = {"enabled": True, "ts": now(), "outcomes": outcomes}
+        for item, outcome in zip(watchlist[:10],outcomes):
+            outcome.setdefault("venue",item["venue"])
+            outcome.setdefault("instrument",item["instrument_id"])
+            outcome.setdefault("timeframe",item.get("timeframe","15m"))
+        report = {"enabled": config["enabled"], "ts": now(), "outcomes": outcomes}
         with self.store.transaction() as tx:
             tx.put("worker_status", "automation", report)
+            for outcome in outcomes:
+                prediction=outcome.get("prediction",{})
+                cutoff=prediction.get("data_cutoff") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")
+                identity={"mode":self.platform.mode.value,"venue":outcome.get("venue"),"instrument":outcome.get("instrument") or outcome.get("instrument_id"),"cutoff":cutoff,"model":prediction.get("model_id"),"decision":outcome.get("decision") or outcome.get("status"),"reason":outcome.get("reason")}
+                key="automatic:"+hashlib.sha256(canonical(identity).encode()).hexdigest()
+                if not tx.get("decisions",key):
+                    record={**outcome,"id":key,"source_record_id":outcome.get("id"),"ts":now(),"mode":self.platform.mode.value,"instrument_id":identity["instrument"],"decision":identity["decision"] or "NO_TRADE","analysis_cutoff":cutoff}
+                    tx.put("decisions",key,record)
+                    tx.event("automation","AUTOMATIC_DECISION_RECORDED",{"id":key,"venue":identity["venue"],"instrument_id":identity["instrument"],"decision":record["decision"],"reason":identity["reason"]})
         return report
 
     async def start(self) -> None:
@@ -387,3 +442,4 @@ class AutomationWorker:
         self.stop_event.set()
         if self.task:
             await self.task
+        self.leadership.release()

@@ -50,7 +50,9 @@ def aware(value: str | datetime) -> datetime:
 
 DEFAULT_POLICY = {
     "version": 1, "risk_per_trade_pct": "0.25", "hard_max_risk_per_trade_pct": "0.50",
-    "daily_loss_pct": "1", "rolling_24h_loss_pct": "1", "weekly_loss_pct": "3",
+    "daily_loss_pct": "1", "rolling_24h_loss_pct": "1", "weekly_loss_pct": "3", "monthly_loss_pct": "5",
+    "max_trades_per_day": 10, "minimum_cash_reserve_pct": "50", "minimum_price_reward_risk": "1.5",
+    "signal_probability_threshold": "0.60",
     "drawdown_pct": "5", "max_consecutive_losses": 3, "max_positions_venue": 1,
     "max_positions_total": 2, "max_allocation_pct": "50", "max_spread_pct": "0.5",
     "slippage_bps": "5", "max_quote_age_seconds": 30, "max_holding_hours": 24,

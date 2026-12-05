@@ -71,3 +71,24 @@ pages show their own build results.
 Automatic deployments deliberately require PAPER mode. Live-mode maintenance,
 broker requirements, service reliability, and strategy validation require separate
 review before any real orders. Hosting tests do not demonstrate profitable trading.
+
+## Hosted automatic paper trading
+
+After the expected revision is healthy on AWS and the dashboard deployment is
+ready, sign in at `https://algo-trading-by-aarif.vercel.app`. Open **Automation &
+security**, select **CoinDCX public market data**, and use **Prepare and start
+PAPER**. Leave Upstox deferred until its current market-data access is configured.
+Preparation imports actual closed candles, trains and backtests a paper candidate,
+then enables the hosted worker. Review its setup result and recent worker timestamp.
+This setup uses public CoinDCX market data; it does not need private trading keys.
+
+The **AI Decision** page displays measured/required signal checks and refreshes
+while visible. **Orders** and **Positions** show the cloud paper ledger. A running
+worker may legitimately record NO_TRADE; deployment does not force entries or
+weaken thresholds. Failed preparation, stale data, and failed signal/risk checks
+must remain visible and must not be represented as completed trades.
+
+The cloud backend and Supabase records continue independently of the owner's
+laptop and browser. Local SQLite history and models are not copied into Supabase.
+Verify hosted readiness and a recent worker cycle before shutting down the local
+test stack. Keep the backend in PAPER mode throughout this acceptance period.

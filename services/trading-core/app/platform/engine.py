@@ -35,6 +35,11 @@ class TradingPlatform:
                     tx.put("controls", scope, {"scope": scope, "state": "ACTIVE", "reason": "Paper trading initial state", "latched": False})
                 tx.event("system", "PLATFORM_INITIALISED", {"mode": "PAPER", "total_virtual_capital": "2000"})
             # Startup does not reset controls, positions, reservations or approvals.
+            policy = tx.get("configuration", "risk")
+            added = {key:value for key,value in DEFAULT_POLICY.items() if key not in policy}
+            if added:
+                tx.put("configuration", "risk", {**policy, **added})
+                tx.event("system", "RISK_POLICY_DEFAULTS_EXTENDED", {"fields":sorted(added)})
 
     @staticmethod
     def _journal(tx: Transaction, venue: str, reference: str, postings: list[tuple[str, str]]) -> None:
@@ -129,7 +134,7 @@ class TradingPlatform:
                 break
             consecutive += 1
         peak = max(money(base["peak_equity"]), equity)
-        return {**base, "equity": str(equity), "available_cash": str(max(ZERO, money(base["cash"]) - reserved)), "reserved_cash": str(reserved), "inventory_value": str(inventory), "unrealised_pnl": str(unrealised), "daily_pnl": str(pnl(session_start)), "rolling_24h_pnl": str(pnl(current - timedelta(hours=24))), "weekly_pnl": str(pnl(current - timedelta(days=7))), "peak_equity": str(peak), "consecutive_losses": consecutive, "stale_inventory_mark": stale}
+        return {**base, "equity": str(equity), "available_cash": str(max(ZERO, money(base["cash"]) - reserved)), "reserved_cash": str(reserved), "inventory_value": str(inventory), "unrealised_pnl": str(unrealised), "daily_pnl": str(pnl(session_start)), "rolling_24h_pnl": str(pnl(current - timedelta(hours=24))), "weekly_pnl": str(pnl(current - timedelta(days=7))), "monthly_pnl":str(pnl(session_start.replace(day=1))), "peak_equity": str(peak), "consecutive_losses": consecutive, "stale_inventory_mark": stale}
 
     def _risk_lock(self, tx: Transaction) -> str | None:
         policy = tx.get("configuration", "risk")
@@ -141,7 +146,7 @@ class TradingPlatform:
             if baseline <= 0:
                 continue
             reason = None
-            for metric, limit in (("daily_pnl", "daily_loss_pct"), ("rolling_24h_pnl", "rolling_24h_loss_pct"), ("weekly_pnl", "weekly_loss_pct")):
+            for metric, limit in (("daily_pnl", "daily_loss_pct"), ("rolling_24h_pnl", "rolling_24h_loss_pct"), ("weekly_pnl", "weekly_loss_pct"), ("monthly_pnl", "monthly_loss_pct")):
                 if sum((money(a[metric]) for a in group), ZERO) <= -baseline * money(policy[limit]) / HUNDRED:
                     reason = metric.upper() + "_LOCK"
             peak = sum((money(a["peak_equity"]) for a in group), ZERO)
@@ -198,10 +203,17 @@ class TradingPlatform:
                     policy[key] = value
                 else:
                     policy[key] = str(money(value, positive=True))
-            for key in ("risk_per_trade_pct", "daily_loss_pct", "rolling_24h_loss_pct", "weekly_loss_pct", "drawdown_pct", "max_allocation_pct", "max_positions_venue", "max_positions_total", "max_consecutive_losses"):
+            for key in ("risk_per_trade_pct", "daily_loss_pct", "rolling_24h_loss_pct", "weekly_loss_pct", "monthly_loss_pct", "drawdown_pct", "max_allocation_pct", "max_positions_venue", "max_positions_total", "max_consecutive_losses", "max_trades_per_day"):
                 ceiling = "hard_max_risk_per_trade_pct" if key == "risk_per_trade_pct" else key
                 if money(policy[key]) > money(DEFAULT_POLICY[ceiling]):
                     raise TradingError("HARD_ENVELOPE_EXCEEDED", key)
+            if not Decimal("0.60") <= money(policy["signal_probability_threshold"]) < 1 or money(policy["min_edge_pct"]) < Decimal("0.15") or not 50 <= money(policy["minimum_cash_reserve_pct"]) < 100 or money(policy["minimum_price_reward_risk"]) < Decimal("1.5"):
+                raise TradingError("HARD_ENVELOPE_EXCEEDED", "Signal and reserve floors cannot be weakened")
+            if changes:
+                for model in tx.all("models"):
+                    if model.get("status") == "APPROVED_CHAMPION":
+                        model.update(status="REVALIDATION_REQUIRED", live_eligible=False)
+                        tx.put("models",model["id"],model)
             policy["version"] += 1
             tx.put("configuration", "risk", policy)
             tx.put("policy_history", str(policy["version"]), {**policy, "actor": actor, "ts": now()})
@@ -237,6 +249,9 @@ class TradingPlatform:
             raise TradingError("PAPER_EXECUTION_ONLY", "Live orders require the separate verified broker outbox")
         venue, instrument = request["venue"], request["instrument_id"]
         with self.store.transaction() as tx:
+            from app.platform.execution_mode import mode_allowed
+            if not mode_allowed(tx, live=False):
+                raise TradingError("PAPER_EXECUTION_ONLY")
             dedup = request["request_id"]
             previous = tx.get("requests", dedup)
             fingerprint = hashlib.sha256(canonical(request).encode()).hexdigest()
@@ -254,6 +269,10 @@ class TradingPlatform:
             if not info or not info.get("active", True):
                 return self._reject(tx, request, "INSTRUMENT_NOT_ELIGIBLE", actor)
             policy = tx.get("configuration", "risk")
+            day = datetime.now(timezone.utc).astimezone(__import__("zoneinfo").ZoneInfo("Asia/Kolkata")).date()
+            entries_today = [o for o in tx.all("orders") if o["side"] == "BUY" and (money(o.get("filled_quantity","0")) > 0 or o["status"] in ACTIVE_ORDERS) and aware(o["ts"]).astimezone(__import__("zoneinfo").ZoneInfo("Asia/Kolkata")).date() == day]
+            if len(entries_today) >= policy.get("max_trades_per_day", 10):
+                return self._reject(tx, request, "MAX_DAILY_TRADES", actor)
             if not quote or (datetime.now(timezone.utc) - aware(quote["received_at"])).total_seconds() > policy["max_quote_age_seconds"]:
                 return self._reject(tx, request, "STALE_FEED", actor)
             if venue == "UPSTOX" and quote["source"] != "SYNTHETIC_REPLAY":
@@ -279,6 +298,8 @@ class TradingPlatform:
             tick = money(info["tick_size"])
             if any(v != floor_step(v, tick) for v in (price, stop, target)) or not stop < price < target:
                 return self._reject(tx, request, "INVALID_PRICE_OR_STOP", actor)
+            if (target-price)/(price-stop) < money(policy.get("minimum_price_reward_risk","1.5")):
+                return self._reject(tx, request, "INSUFFICIENT_PRICE_REWARD_RISK", actor)
             if abs(price / money(quote["ask"]) - 1) > Decimal("0.02"):
                 return self._reject(tx, request, "ENTRY_PRICE_TOO_FAR_FROM_QUOTE", actor)
             costs = tx.get("costs", venue)
@@ -288,7 +309,10 @@ class TradingPlatform:
             pending_risk = sum((money(o.get("planned_risk", "0")) for o in pending if o["venue"] == venue), ZERO)
             budget = max(ZERO, budget - pending_risk - fixed * 2)
             unit_risk = price - stop + (price + stop) * rate + stop * slip
-            cap = min(money(account["available_cash"]), money(account["initial_capital"]) * money(policy["max_allocation_pct"]) / HUNDRED)
+            reserve_cash = money(account["initial_capital"]) * money(policy.get("minimum_cash_reserve_pct","50")) / HUNDRED
+            cap = min(max(ZERO, money(account["available_cash"])-reserve_cash), money(account["initial_capital"]) * money(policy["max_allocation_pct"]) / HUNDRED)
+            if (target-price)-(price+target)*rate <= 0:
+                return self._reject(tx, request, "EXPECTED_REWARD_BELOW_COSTS", actor)
             qty = floor_step(min(money(request["quantity"], positive=True), budget / unit_risk, max(ZERO, cap - fixed) / (price * (1 + rate))), money(info["qty_step"]))
             if qty < money(info["min_qty"]) or qty * price < money(info["min_notional"]):
                 return self._reject(tx, request, "CAPITAL_TOO_SMALL_FOR_POLICY", actor)
@@ -517,32 +541,46 @@ class TradingPlatform:
             return {"version": "5.0.0", "mode": self.mode.value, "as_of": now(), "accounts": accounts, "equity": str(sum((money(a["equity"]) for a in accounts), ZERO)), "available_cash": str(sum((money(a["available_cash"]) for a in accounts), ZERO)), "net_realised_pnl": str(net), "fees": str(fees), "tds_credit": str(sum((money(a["tds_credit"]) for a in accounts), ZERO)), "positions": positions, "orders": sorted(orders, key=lambda o: o["ts"], reverse=True)[:200], "trades": sorted(trades, key=lambda o: o["ts"], reverse=True)[:200], "decisions": sorted(tx.all("decisions"), key=lambda o: o["ts"], reverse=True)[:100], "controls": tx.all("controls"), "policy": tx.get("configuration", "risk"), "costs": tx.all("costs"), "models": tx.all("models"), "instruments": tx.all("instruments"), "quotes": tx.all("quotes"), "news": tx.all("news")[-100:], "reconciliations": tx.all("reconciliations")[-10:], "income_target": {"monthly_goal_inr": "200000", "guaranteed": False, "used_for_sizing": False}, "operating_costs": tx.get("configuration", "operating_costs", {"monthly_inr": "0", "status": "NOT_ESTIMATED"})}
 
     def readiness(self, venue: str) -> dict:
-        evidence = {e["kind"]: e for e in self.store.list("evidence") if e["venue"] == venue}
+        # One consistent read avoids a new remote DB connection for every gate.
+        import json
+        collections = ("evidence","models","live_accounts","live_activations","deployment_capabilities","users","costs","venue_health","configuration","feed_health","live_locks","controls")
+        with self.store.transaction(False) as tx:
+            rows = tx.sql("SELECT collection,record_key,body FROM platform_records WHERE collection IN ("+",".join("?" for _ in collections)+")", collections).fetchall()
+        snapshot = {}
+        for collection,key,value in rows:
+            snapshot.setdefault(collection,{})[key] = json.loads(value)
+        def records(collection):
+            return list(snapshot.get(collection,{}).values())
+        def read(collection,key,default=None):
+            return snapshot.get(collection,{}).get(key,default)
+        evidence = {e["kind"]: e for e in records("evidence") if e["venue"] == venue}
         checks = {kind: bool(evidence.get(kind, {}).get("verified") and aware(evidence[kind]["expires_at"]) > datetime.now(timezone.utc)) for kind in LIVE_EVIDENCE}
         checks["postgresql_durability"] = self.store.postgres
+        checks["no_latched_live_lock"] = not read("live_locks",venue,{}).get("latched",False)
+        checks["entry_controls_active"] = all(read("controls",scope,{}).get("state")=="ACTIVE" for scope in (venue,"GLOBAL"))
         # Strategy evidence requires actual economic evaluation, not owner checkboxes.
-        models = [m for m in self.store.list("models") if m.get("venue") == venue and m.get("status") == "APPROVED_CHAMPION" and m.get("live_eligible")]
+        models = [m for m in records("models") if m.get("venue") == venue and m.get("status") == "APPROVED_CHAMPION" and m.get("live_eligible")]
         checks["validated_live_champion"] = bool(models)
-        account = self.store.read("live_accounts", venue, {})
+        account = read("live_accounts", venue, {})
         fresh = bool(account.get("checked_at") and (datetime.now(timezone.utc) - aware(account["checked_at"])).total_seconds() < 10)
         checks["fresh_broker_reconciliation"] = fresh and account.get("reconciled", False)
         checks["verified_account_authentication"] = fresh and account.get("auth_valid", False)
-        activation = self.store.read("live_activations", venue, {})
+        activation = read("live_activations", venue, {})
         checks["owner_live_activation"] = bool(activation.get("enabled") and activation.get("database_binding")==self.store.binding and activation.get("expires_at") and aware(activation["expires_at"]) > datetime.now(timezone.utc))
-        bridge = self.store.read("deployment_capabilities", venue, {})
+        bridge = read("deployment_capabilities", venue, {})
         checks["native_protected_entry_bridge"] = bool(bridge.get("native_stop_verified") and bridge.get("supervisor_healthy") and bridge.get("checked_at") and 0 <= (datetime.now(timezone.utc) - aware(bridge["checked_at"])).total_seconds() < 5)
-        users = self.store.list("users")
+        users = records("users")
         checks["owner_mfa"] = bool(users and all(u.get("mfa_enabled") for u in users if u.get("role") == "owner"))
-        costs = self.store.read("costs",venue,{})
+        costs = read("costs",venue,{})
         checks["verified_cost_schedule"] = bool(costs.get("verified") and costs.get("expires_at") and aware(costs["expires_at"])>datetime.now(timezone.utc))
         if venue == "UPSTOX":
-            health = self.store.read("venue_health", venue, {})
+            health = read("venue_health", venue, {})
             health_fresh = bool(health.get("checked_at") and 0 <= (datetime.now(timezone.utc) - aware(health["checked_at"])).total_seconds() < 300)
             checks["upstox_algo_name_configured"] = health_fresh and bool(health.get("algo_name_configured"))
             checks["upstox_static_ip_account_match"] = health_fresh and health.get("static_ip_registration_state") == "MATCHED"
-        streaming=self.store.read("configuration","streaming",{"enabled":False})
+        streaming=read("configuration","streaming",{"enabled":False})
         if streaming.get("enabled") and streaming.get("required_for_live",True):
-            expected={w["instrument_id"] for w in self.store.read("configuration","automation",{"watchlist":[]})["watchlist"] if w["venue"]==venue}
-            feeds=[f for f in self.store.list("feed_health") if f["venue"]==venue and f["instrument_id"] in expected]
+            expected={w["instrument_id"] for w in read("configuration","automation",{"watchlist":[]})["watchlist"] if w["venue"]==venue}
+            feeds=[f for f in records("feed_health") if f["venue"]==venue and f["instrument_id"] in expected]
             checks["live_stream_recovered"]=bool(expected and len(feeds)==len(expected) and all(f["state"]=="HEALTHY" and f.get("last_event_at") and 0<=(datetime.now(timezone.utc)-aware(f["last_event_at"])).total_seconds()<=10 for f in feeds))
         return {"venue": venue, "ready": all(checks.values()), "checks": checks, "blockers": [k for k, value in checks.items() if not value], "mode": self.mode.value, "note": "External account, venue protection and economic evidence must be verified before live deployment"}

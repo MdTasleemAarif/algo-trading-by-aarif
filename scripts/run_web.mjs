@@ -10,18 +10,18 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const web = join(root, 'apps', 'web');
 const require = createRequire(import.meta.url);
 const command = process.argv[2] ?? 'dev';
-if (!['dev', 'build', 'start'].includes(command)) {
-  throw new Error('Supported dashboard commands: dev, build, start');
+if (!['local', 'dev', 'build', 'start'].includes(command)) {
+  throw new Error('Supported commands: local, dev, build, start');
 }
 
 const env = { ...process.env, NEXT_TELEMETRY_DISABLED: '1' };
 const envFile = join(root, '.env');
 // The dashboard needs only the backend URL; broker/database secrets stay out.
-if (!env.CORE_API_URL && existsSync(envFile)) {
+if (command !== 'local' && !env.CORE_API_URL && existsSync(envFile)) {
   const settings = parseEnv(readFileSync(envFile, 'utf8').replace(/^\uFEFF/, ''));
   if (settings.CORE_API_URL) env.CORE_API_URL = settings.CORE_API_URL;
 }
-if (env.CORE_API_URL) {
+if (command !== 'local' && env.CORE_API_URL) {
   const url = new URL(env.CORE_API_URL);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
     throw new Error('CORE_API_URL must be an HTTP(S) backend URL without credentials, query or fragment');
@@ -36,8 +36,14 @@ try {
   console.error('Dashboard dependencies are missing. Run: npm --prefix apps/web ci');
   process.exit(1);
 }
-const child = spawn(process.execPath, [next, command, ...process.argv.slice(3)], {
-  cwd: web,
+const python = join(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+if (command === 'local' && !existsSync(python)) {
+  console.error('Local Python environment is missing. Run: python scripts/run_local.py --install --dev');
+  process.exit(1);
+}
+const child = spawn(command === 'local' ? python : process.execPath,
+  command === 'local' ? [join(root, 'scripts', 'run_local.py'), '--dev', ...process.argv.slice(3)] : [next, command, ...process.argv.slice(3)], {
+  cwd: command === 'local' ? root : web,
   env,
   stdio: 'inherit',
 });

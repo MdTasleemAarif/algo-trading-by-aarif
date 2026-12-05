@@ -13,6 +13,7 @@ from app.domain.types import Venue
 from app.market_data.features import FEATURE_VERSION, compute_features
 from app.platform.contracts import TradingError, aware, floor_step, money
 from app.platform.store import Store, canonical, now
+from app.platform.signal_validation import validate_signal
 
 TIMEFRAMES = {"1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400}
 
@@ -48,12 +49,17 @@ def import_candles(store: Store, rows: list[dict], source: str, actor: str) -> d
             raise TradingError("LOCAL_RESEARCH_STORAGE_LIMIT", "Export/archive older datasets before ingesting more")
         for key, item in parsed:
             previous = tx.get("candles", key)
-            if previous and any(previous[k] != item[k] for k in ("open", "high", "low", "close", "volume", "source")):
+            resolution = tx.get("candle_resolutions",key)
+            if previous and resolution:
+                previous = tx.get("candle_revisions",resolution["revision_key"],previous)
+            numeric = ("open", "high", "low", "close", "volume")
+            changed = previous and any(money(previous[k]) != money(item[k]) for k in numeric)
+            if previous and (changed or previous["source"] != item["source"]):
                 # Corrections are retained separately; never overwrite historical evidence.
                 tx.put("candle_revisions", f"{key}:{item['ingested_at']}", item)
                 if source=="VENUE_BACKFILL":
                     tx.put("candle_resolutions",key,{"key":key,"revision_key":f"{key}:{item['ingested_at']}","resolved_at":now(),"source":"VERIFIED_VENUE_REPAIR"})
-                    if any(previous[k]!=item[k] for k in ("open","high","low","close","volume")):
+                    if changed:
                         for model in tx.all("models"):
                             if model["venue"]==item["venue"] and model["instrument_id"]==item["instrument_id"] and model["timeframe"]==item["timeframe"]:
                                 model.update(status="REVALIDATION_REQUIRED",live_eligible=False,data_revision_at=now())
@@ -222,7 +228,7 @@ def model_predict(model: dict, rows: list[dict]) -> dict:
     if artifact.get("calibration_return_radius_pct") is not None:
         radius=artifact["calibration_return_radius_pct"]
         specialists.update(return_band_pct=[float(expected[0]-radius),float(expected[0]+radius)],downside_return_pct=float(min(0,expected[0]-radius)),absolute_return_pct=float(abs(expected[0])+radius),band_status=ensemble_uncertainty["band_status"])
-    return {"model_id": model["id"], "probability_net_positive": float(probability[0]), "expected_net_return_pct": float(expected[0]), "ood": bool(np.any(scaled > 8) or ensemble_uncertainty["abstain"]),"uncertainty":ensemble_uncertainty,"family":artifact.get("family","LINEAR_V1"),"drift_max_standard_deviations":float(scaled.max()),"specialists":specialists, "features": values, "event": artifact["output"], "horizon_bars": artifact["horizon"], "data_cutoff": rows[-1]["available_at"], "calibrated_on": "chronological calibration slice; future reliability unproven"}
+    return {"model_id": model["id"], "probability_net_positive": float(probability[0]), "expected_net_return_pct": float(expected[0]), "ood": bool(np.any(scaled > 8) or ensemble_uncertainty["abstain"]),"uncertainty":ensemble_uncertainty,"family":artifact.get("family","LINEAR_V1"),"drift_max_standard_deviations":float(scaled.max()),"specialists":specialists, "features": values, "event": artifact["output"], "horizon_bars": artifact["horizon"], "data_cutoff": rows[-1]["available_at"], "cost_assumption_pct":model.get("metrics",{}).get("cost_assumption_pct"), "calibrated_on": "chronological calibration slice; future reliability unproven"}
 
 
 def backtest(store: Store, venue: str, instrument: str, timeframe: str, actor: str, model_id: str | None = None) -> dict:
@@ -279,7 +285,7 @@ def backtest(store: Store, venue: str, instrument: str, timeframe: str, actor: s
             continue
         if model:
             pred = model_predict(model, history)
-            eligible = not pred["ood"] and pred["probability_net_positive"] >= 0.6 and pred["expected_net_return_pct"] >= 0.15
+            eligible = validate_signal(pred,policy)["eligible"]
         else:
             fv = compute_features([candle(z) for z in history[-40:]]).values
             eligible = fv["momentum"] > 0.003 and fv["trend"] > 0.001 and fv["rsi_norm"] < 0.8
@@ -299,6 +305,7 @@ def backtest(store: Store, venue: str, instrument: str, timeframe: str, actor: s
     gross_win = sum((max(Decimal("0"), money(t["net_pnl"])) for t in trades), Decimal("0"))
     gross_loss = -sum((min(Decimal("0"), money(t["net_pnl"])) for t in trades), Decimal("0"))
     result = {"id": str(uuid4()), "ts": now(), "venue": venue, "instrument_id": instrument, "timeframe": timeframe, "model_id": model_id, "kind": "BACKTEST", "sources": sorted({r["source"] for r in rows}), "dataset_sha256": hashlib.sha256(canonical(rows).encode()).hexdigest(), "starting_equity": "1000", "ending_equity": str(equity), "cash": str(cash), "tds_credit": str(credit), "net_pnl": str(equity - 1000), "trade_count": len(trades), "win_rate": float(np.mean(values > 0)) if len(values) else 0, "profit_factor": str(gross_win / gross_loss) if gross_loss > 0 else None, "max_drawdown_pct": str(max_dd), "expectancy_95_interval": block_interval(values), "cost_schedule": costs, "trades": trades, "equity_curve": curve[-2000:], "limitations": ["Candle-only execution; target/stop ambiguity resolves to stop first", "Queue/latency model and cash-tax assumptions require venue calibration", "Fixed research baseline thresholds are unvalidated", "No income-tax estimate without reviewed account rules", "Not evidence of guaranteed future returns"]}
+    result["signal_thresholds"] = {"minimum_probability":float(policy.get("signal_probability_threshold","0.60")), "minimum_net_return_pct":float(policy["min_edge_pct"]), "policy_version":policy["version"]} if model else None
     with store.transaction() as tx:
         tx.put("backtests", result["id"], result)
         tx.event(actor, "BACKTEST_COMPLETED", {k: v for k, v in result.items() if k not in {"trades", "equity_curve"}})
@@ -316,7 +323,7 @@ def promote_paper(store: Store, model_id: str, actor: str) -> dict:
         if model["metrics"]["holdout_samples"] < 50:
             raise TradingError("INSUFFICIENT_HOLDOUT")
         for old in tx.all("models"):
-            if old["venue"] == model["venue"] and old["status"] == "PAPER_CHAMPION":
+            if old["venue"] == model["venue"] and old["instrument_id"] == model["instrument_id"] and old["timeframe"] == model["timeframe"] and old["status"] == "PAPER_CHAMPION":
                 old["status"] = "RETIRED"
                 tx.put("models", old["id"], old)
         model.update(status="PAPER_CHAMPION", approved_by=actor, approved_at=now(), live_eligible=False)

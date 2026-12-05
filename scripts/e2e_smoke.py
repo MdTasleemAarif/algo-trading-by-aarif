@@ -142,6 +142,12 @@ def main():
                         ) from exc
                     page.get_by_text("Paper performance",exact=True).wait_for()
                     checks["browser_login_dashboard"] = True
+                    page.get_by_role("button",name="Real Trading",exact=True).click()
+                    page.get_by_role("heading",name="Real trading readiness",exact=True).wait_for()
+                    assert page.get_by_role("button",name="Authorize real trading",exact=True).is_disabled()
+                    page.get_by_text("Real trading is blocked.",exact=True).wait_for()
+                    checks["browser_real_mode_blocked_until_validated"] = True
+                    page.get_by_role("button",name="Close",exact=True).click()
                     if args.screenshots:
                         Path(args.screenshots).mkdir(parents=True,exist_ok=True)
                         page.screenshot(path=str(Path(args.screenshots)/"dashboard-desktop.png"),full_page=True)
@@ -149,6 +155,11 @@ def main():
                         page.get_by_role("button",name=label,exact=False).first.click()
                         page.get_by_role("heading",name=label,exact=True).wait_for()
                     checks["browser_all_tabs"] = True
+                    page.get_by_role("button",name="AI Decision",exact=False).first.click()
+                    page.get_by_role("heading",name="AI decision evidence",exact=True).wait_for()
+                    page.get_by_role("heading",name="Trend and regime",exact=True).wait_for()
+                    checks["browser_closed_candle_decision_dashboard"] = True
+                    page.get_by_role("button",name="Advanced platform",exact=False).first.click()
                     page.get_by_role("button",name="Train neural ensemble",exact=True).click()
                     page.get_by_text("DEEP_ENSEMBLE_V1",exact=True).wait_for()
                     checks["browser_neural_ensemble_training"] = True

@@ -120,6 +120,19 @@ class AutomationRequest(Strict):
     watchlist: list[dict] = Field(default_factory=list, max_length=10)
 
 
+class PaperSetupRequest(Strict):
+    venues: list[VenueName] = Field(default_factory=lambda: ["COINDCX"], min_length=1, max_length=2)
+    limit_per_venue: int = Field(default=1, ge=1, le=2)
+
+
+class ModeRequest(Strict):
+    mode: Literal["PAPER", "LIVE"]
+    venues: list[VenueName] = Field(default_factory=lambda:["COINDCX"], min_length=1, max_length=2)
+    allocation: Decimal = Field(default=Decimal("2000"), gt=0, le=2000)
+    password: str = Field(default="", max_length=1024)
+    otp: str = Field(default="", max_length=6)
+
+
 class EvidenceRequest(Strict):
     password: str
     otp: str = Field(default="",max_length=6)
@@ -171,7 +184,11 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
         auth.create_owner(os.getenv("ADMIN_USERNAME", "admin"), os.environ["ADMIN_PASSWORD"])
     venues = VenueService(platform)
     deployment = LiveDeployment(platform, venues)
+    from app.platform.execution_mode import ExecutionMode
+    execution_mode = ExecutionMode(platform)
     worker = AutomationWorker(platform, venues, deployment)
+    from app.platform.paper_setup import PaperSetup
+    paper_setup = PaperSetup(platform, venues)
     from app.platform.feed_manager import FeedManager
     feeds=FeedManager(platform,venues)
 
@@ -182,6 +199,7 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
             await worker.start()
             await feeds.start()
         yield
+        await paper_setup.stop()
         await worker.stop()
         await feeds.stop()
 
@@ -194,6 +212,7 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):
+        execution_mode.sync()
         try:
             too_large = int(request.headers.get("content-length", "0") or "0") > 5_000_000
         except ValueError:
@@ -263,6 +282,20 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
     @app.get("/status")
     def status(user=Depends(owner)):
         return platform.snapshot()
+
+    @app.get("/execution/mode")
+    def mode_status(user=Depends(owner)):
+        return execution_mode.status()
+
+    @app.post("/execution/mode")
+    def change_mode(body: ModeRequest, user=Depends(owner)):
+        if body.mode == "LIVE":
+            report = execution_mode.status(body.venues)
+            if not report["can_start_live"]:
+                return JSONResponse({"error":"LIVE_READINESS_NOT_ESTABLISHED","detail":"Real trading is blocked until the listed validations pass","readiness":report},status_code=409)
+            if not storage.read("users",user["username"],{}).get("mfa_enabled") or not auth.reauthenticate(user["username"],body.password,body.otp):
+                raise HTTPException(403,"Owner password and fresh authenticator code required")
+        return execution_mode.switch(body.mode,body.venues,body.allocation,user["username"])
 
     @app.get("/auth/mfa/status")
     def mfa_status(user=Depends(owner)):
@@ -406,7 +439,11 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
 
     @app.get("/automation/status")
     def automation_status(user=Depends(owner)):
-        return {"configuration": storage.read("configuration", "automation", {"enabled": False, "watchlist": []}), "worker": storage.read("worker_status", "automation", {})}
+        return {"configuration": storage.read("configuration", "automation", {"enabled": False, "watchlist": []}), "worker": storage.read("worker_status", "automation", {}), "setup": paper_setup.status(), "mode": platform.mode.value}
+
+    @app.post("/automation/paper/setup", status_code=202)
+    async def prepare_automatic_paper(body: PaperSetupRequest, user=Depends(owner)):
+        return paper_setup.start(body.venues, body.limit_per_venue, user["username"])
 
     @app.post("/automation")
     def automation(body: AutomationRequest, user=Depends(owner)):
@@ -417,6 +454,13 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
                 raise TradingError("INVALID_WATCHLIST")
         with storage.transaction() as tx:
             tx.put("configuration", "automation", body.model_dump())
+            if platform.mode == Mode.PAPER and not body.enabled:
+                from app.platform.contracts import ACTIVE_ORDERS
+                for order in tx.all("orders"):
+                    if order["side"] == "BUY" and order["status"] in ACTIVE_ORDERS and order.get("model_version") not in {None, "none"}:
+                        order.update(status="CANCELLED", reserved_cash="0")
+                        tx.put("orders", order["id"], order)
+                        tx.event(user["username"], "AUTOMATIC_PAPER_ENTRY_CANCELLED", {"order_id":order["id"]})
             tx.event(user["username"], "AUTOMATION_CONFIGURED", body.model_dump())
         return body.model_dump()
 
@@ -546,6 +590,8 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
 
     from app.platform.advanced_api import install
     install(app,storage,platform,auth,owner,venues,feeds)
+    from app.platform.analysis_api import install as install_analysis
+    install_analysis(app,storage,owner)
     return app
 
 

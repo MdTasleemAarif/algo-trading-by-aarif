@@ -36,7 +36,7 @@ def risk_state(store, venue=None):
     with store.transaction() as tx:
         old=tx.get("live_risk_state",scope,{"peak":str(capital)})
         peak=max(money(old["peak"]),capital+net)
-        starts={"daily_loss_pct":current.astimezone(ZoneInfo("Asia/Kolkata")).replace(hour=0,minute=0,second=0,microsecond=0),"rolling_24h_loss_pct":current-timedelta(hours=24),"weekly_loss_pct":current-timedelta(days=7)}
+        starts={"daily_loss_pct":current.astimezone(ZoneInfo("Asia/Kolkata")).replace(hour=0,minute=0,second=0,microsecond=0),"rolling_24h_loss_pct":current-timedelta(hours=24),"weekly_loss_pct":current-timedelta(days=7),"monthly_loss_pct":current.astimezone(ZoneInfo("Asia/Kolkata")).replace(day=1,hour=0,minute=0,second=0,microsecond=0)}
         policy=tx.get("configuration","risk")
         breaches=[]
         windows={}
@@ -77,6 +77,14 @@ def validate_size(store, job):
         return False
     info=store.read("instruments",f'{job["venue"]}:{job["instrument_id"]}',{})
     qty,price=money(job["quantity"]),money(job["price"])
+    if not 0 < money(job["stop_limit"]) < money(job["stop_price"]) < price < money(job["target_price"]):
+        return False
+    if (money(job["target_price"])-price)/(price-money(job["stop_price"])) < money(policy.get("minimum_price_reward_risk","1.5")):
+        return False
+    today=datetime.now(timezone.utc).astimezone(ZoneInfo("Asia/Kolkata")).date()
+    todays_entries=[j for j in store.list("live_jobs") if j["id"] != job["id"] and j["state"] != "ABORTED" and aware(j["ts"]).astimezone(ZoneInfo("Asia/Kolkata")).date()==today]
+    if len(todays_entries) >= policy.get("max_trades_per_day",10):
+        return False
     if qty < money(info["min_qty"]) or qty*price < money(info["min_notional"]) or qty % money(info["qty_step"]) or any(money(job[k]) % money(info["tick_size"]) for k in ("price","stop_price","stop_limit","target_price")):
         return False
     jobs=[j for j in store.list("live_jobs") if j["state"] not in {"CLOSED","ABORTED"} and j["id"] != job["id"]]
@@ -89,7 +97,8 @@ def validate_size(store, job):
         return False
     unit=price-money(job["stop_limit"])+price*(money(costs["fee_bps"])/5000+money(policy["slippage_bps"])/5000)
     loss=qty*unit+money(costs["fixed_fee"])*2
-    if loss>allocation*money(policy["risk_per_trade_pct"])/100 or qty*price>allocation*money(policy["max_allocation_pct"])/100:
+    allocation_pct=min(money(policy["max_allocation_pct"]),100-money(policy.get("minimum_cash_reserve_pct","50")))
+    if loss>allocation*money(policy["risk_per_trade_pct"])/100 or qty*price>allocation*allocation_pct/100:
         return False
     model=store.read("models",job.get("model_id",""),{})
     if model.get("status")!="APPROVED_CHAMPION" or model.get("artifact_sha256")!=job.get("model_hash"):

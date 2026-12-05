@@ -79,6 +79,20 @@ def post_fill(store, order: dict, fill: dict) -> bool:
     return True
 
 
+def statement_totals(fill, adjustments, journals):
+    """Recover booked totals from immutable deltas, independent of clock order."""
+    fee = money(fill.get("fee_amount") or "0")
+    tax = money(fill.get("tds_amount") or "0")
+    for adjustment in adjustments:
+        journal = journals.get(adjustment["id"])
+        if not journal:
+            raise TradingError("STATEMENT_JOURNAL_MISSING")
+        fee += money(adjustment["fee_delta_inr"])
+        tax += sum((money(line["amount"]) for line in journal["lines"]
+                    if line["asset"] == "INR" and line["account"] == "tds_credit"), ZERO)
+    return fee, tax
+
+
 def statement_charge(store, fill_id: str, statement_id: str, fee_inr: str, tds_inr: str, actor: str) -> dict:
     """Append a statement's TOTAL charges as a delta from previously booked totals."""
     fee, tax = money(fee_inr), money(tds_inr)
@@ -95,9 +109,8 @@ def statement_charge(store, fill_id: str, statement_id: str, fee_inr: str, tds_i
         if not fill or fill.get("fee_asset") not in {None, "INR"}:
             raise TradingError("NON_INR_FEE_REQUIRES_ASSET_STATEMENT")
         previous = [a for a in tx.all("live_adjustments") if a["fill_id"] == fill_id]
-        previous.sort(key=lambda a: a["ts"])
-        old_fee = money(previous[-1]["fee_total_inr"]) if previous else money(fill.get("fee_amount") or "0")
-        old_tax = money(previous[-1]["tds_total_inr"]) if previous else money(fill.get("tds_amount") or "0")
+        old_fee, old_tax = statement_totals(fill, previous,
+            {a["id"]:tx.get("live_ledger",a["id"]) for a in previous})
         df, dt = fee - old_fee, tax - old_tax
         row = {"id": key, "fill_id": fill_id, "job_id": fill["job_id"], "venue": fill["venue"], "statement_id": statement_id, "fee_total_inr": str(fee), "tds_total_inr": str(tax), "fee_delta_inr": str(df), "ts": now(), "actor": actor}
         tx.put("live_adjustments", key, row)

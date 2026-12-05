@@ -1,5 +1,9 @@
 # Revised specification traceability — v5
 
+For the owner's expanded 42-section specification, this older baseline matrix is
+superseded by [the 5 December audit](IMPLEMENTATION_STATUS_2026-12-05.md). Its
+implementation/acceptance gaps must not be inferred complete from this baseline.
+
 The original specification is retained in MASTER_SPECIFICATION.txt. The existing project and previously listed remaining engineering are implemented as below. External account/deployment acceptance and market outcomes are distinct from software delivery.
 
 | Requirement area | Active implementation | Verification and boundary |

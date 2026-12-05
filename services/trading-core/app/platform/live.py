@@ -8,6 +8,7 @@ from app.platform.contracts import LIVE_EVIDENCE, Mode, TradingError, aware, flo
 from app.platform.live_ledger import reconcile_snapshot
 from app.platform.protection import ProtectionSupervisor
 from app.platform.research import TIMEFRAMES, dataset, model_predict
+from app.platform.signal_validation import validate_signal
 from app.platform.store import now
 
 
@@ -108,8 +109,12 @@ class LiveDeployment:
         if not rows or (datetime.now(timezone.utc)-aware(rows[-1]["available_at"])).total_seconds() > TIMEFRAMES[timeframe]*2:
             raise TradingError("STALE_FEATURES")
         prediction = model_predict(model,rows)
-        if prediction["ood"] or prediction["probability_net_positive"] < 0.6 or prediction["expected_net_return_pct"] < 0.15:
-            return {"decision":"NO_TRADE","reason":"MODEL_FILTER","prediction":prediction}
+        policy = self.store.read("configuration","risk")
+        signal = validate_signal(prediction,policy)
+        if "INVALID_MODEL_OUTPUT" in signal["blockers"]:
+            raise TradingError("INVALID_MODEL_OUTPUT")
+        if not signal["eligible"]:
+            return {"decision":"NO_TRADE","reason":"MODEL_FILTER","prediction":prediction,"signal_validation":signal}
         policy = self.store.read("configuration","risk")
         quote = self.store.read("quotes",f"{venue}:{instrument}")
         info = self.store.read("instruments",f"{venue}:{instrument}")

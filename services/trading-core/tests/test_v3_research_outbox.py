@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -68,11 +69,41 @@ class ResearchTests(unittest.TestCase):
         self.assertNotEqual(dataset(self.store, "UPSTOX", "PAPER_EQ", "15m")[0]["volume"], "99999")
         self.assertEqual(len(self.store.list("candle_revisions")), 1)
 
+    def test_model_backtest_obeys_configured_signal_thresholds(self):
+        model=train(self.store,"UPSTOX","PAPER_EQ","15m",5,"test")
+        prediction={"ood":False,"probability_net_positive":.9,"expected_net_return_pct":.2}
+        with patch("app.platform.research.model_predict",return_value=prediction):
+            baseline=backtest(self.store,"UPSTOX","PAPER_EQ","15m","test",model["id"])
+            self.engine.update_policy({"min_edge_pct":"0.25"},"test")
+            strict=backtest(self.store,"UPSTOX","PAPER_EQ","15m","test",model["id"])
+        self.assertGreater(baseline["trade_count"],0)
+        self.assertEqual(strict["trade_count"],0)
+        self.assertEqual(strict["signal_thresholds"]["minimum_net_return_pct"],.25)
+        self.assertEqual(strict["signal_thresholds"]["policy_version"],self.store.read("configuration","risk")["version"])
+
     def test_open_future_candle_is_rejected(self):
         row = dataset(self.store, "UPSTOX", "PAPER_EQ", "15m")[0]
         row.update(ts=now(), available_at=(datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat())
         with self.assertRaises(TradingError):
             import_candles(self.store, [row], "USER_IMPORT_UNVERIFIED", "test")
+
+    def test_repeated_resolved_backfill_does_not_invalidate_retrained_paper_model(self):
+        original = dataset(self.store,"UPSTOX","PAPER_EQ","15m")[0]
+        model={"id":"repair-fixture","venue":"UPSTOX","instrument_id":"PAPER_EQ","timeframe":"15m","status":"PAPER_CHAMPION","live_eligible":False}
+        with self.store.transaction() as tx:tx.put("models",model["id"],model)
+        correction={**original,"volume":"99999"}
+        import_candles(self.store,[correction],"VENUE_BACKFILL","test")
+        self.assertEqual(self.store.read("models",model["id"])["status"],"REVALIDATION_REQUIRED")
+        with self.store.transaction() as tx:tx.put("models",model["id"],model)
+        # The unchanged repair, including numeric formatting differences, is idempotent.
+        import_candles(self.store,[{**correction,"volume":"99999.0000"}],"VENUE_BACKFILL","test")
+        self.assertEqual(self.store.read("models",model["id"])["status"],"PAPER_CHAMPION")
+        self.assertEqual(len(self.store.list("candle_revisions")),1)
+        self.assertEqual(dataset(self.store,"UPSTOX","PAPER_EQ","15m")[0]["volume"],"99999")
+        key=f'UPSTOX:PAPER_EQ:15m:{original["ts"]}'
+        self.assertEqual(self.store.read("candles",key)["volume"],original["volume"])
+        import_candles(self.store,[{**correction,"volume":"99998"}],"VENUE_BACKFILL","test")
+        self.assertEqual(self.store.read("models",model["id"])["status"],"REVALIDATION_REQUIRED")
 
 
 class OutboxTests(unittest.TestCase):

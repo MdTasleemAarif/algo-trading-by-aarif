@@ -162,6 +162,10 @@ def restore_postgres(source, target_url):
         for activation in tx.all("live_activations"):
             activation["enabled"] = False
             tx.put("live_activations", activation["venue"], activation)
+        tx.put("configuration","execution_mode",{"mode":"PAPER","reason":"RESTORE_REQUIRES_NEW_AUTHORIZATION","ts":now()})
+        automation=tx.get("configuration","automation",{"watchlist":[]})
+        automation["enabled"]=False
+        tx.put("configuration","automation",automation)
         for venue in ("UPSTOX", "COINDCX"):
             tx.put("live_locks", venue, {"latched": True, "reason": "POSTGRES_BACKUP_RESTORE", "ts": now()})
         tx.put("controls", "GLOBAL", {"scope": "GLOBAL", "state": "RISK_LOCKED", "latched": True, "reason": "POSTGRES_RESTORE_REQUIRES_RECONCILIATION", "ts": now()})

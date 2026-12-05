@@ -6,7 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "node scripts/run_web.mjs dev",
+    "dev": "node scripts/run_web.mjs local",
     "dev:web": "node scripts/run_web.mjs dev",
     "build:web": "node scripts/run_web.mjs build",
     "start:web": "node scripts/run_web.mjs start",

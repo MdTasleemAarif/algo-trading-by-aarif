@@ -1,20 +1,30 @@
 # Arixa AI Trading Platform — v5
 
+See the [5 December implementation and live-readiness audit](docs/IMPLEMENTATION_STATUS_2026-12-05.md)
+for the expanded requirements, tested changes, remaining gaps, manual environment
+fields, and live-mode gates. The expanded specification is not represented as fully
+complete or accepted for real-money execution.
+
 A runnable trading research, paper simulation and gated live-execution platform for Upstox NSE cash equities and CoinDCX INR spot. This release updates the existing project, retains its earlier functionality, and implements the previously listed ensemble, execution learning, reference accounting, streaming and deployment/recovery components.
 
 ## Run locally
 
-To start just the dashboard from the project root (Node.js 22+):
+To start the complete local PAPER stack from the project root (Python 3.12+ and Node.js 22+):
 
 ```bash
-npm --prefix apps/web ci
+# First setup only, if dependencies are not installed:
+python scripts/run_local.py --install --dev
+# Later starts:
 npm run dev
 ```
 
-Open http://localhost:3000. This starts the frontend and reads only `CORE_API_URL`
-from the root `.env`; it does not start the Python core or API gateway. Production
-backend origin restrictions still apply to local browser requests. Use the
-[hosted dashboard](https://algo-trading-by-aarif.vercel.app) for the configured cloud login.
+Open the URL printed by the launcher (normally http://localhost:3000; port 3100 is
+used when 3000 belongs to another app). The launcher starts the Python backend, API gateway,
+and dashboard together. It reads owner-login settings from the root `.env` and
+creates a separate SQLite database and encryption key under `data/local-paper/`.
+Cloud database settings and private broker trading secrets are excluded.
+On first startup, the local owner is created with
+those admin credentials. Local PAPER records are independent of cloud records.
 
 Install Python 3.12 and Node.js 22+, extract the ZIP, enter `ai-trading-platform`, then run:
 
@@ -22,9 +32,30 @@ Install Python 3.12 and Node.js 22+, extract the ZIP, enter `ai-trading-platform
 python scripts/run_local.py --install --build
 ```
 
-Create your owner password when prompted. Open http://localhost:3000 and sign in as `admin`. Later starts use `python scripts/run_local.py`. Stop with Ctrl+C. Setup requires internet access to install dependencies; the ZIP contains source and lockfiles.
+If no admin password is configured, create one when prompted. Later starts can
+use `npm run dev` or `python scripts/run_local.py`. Stop with Ctrl+C. Setup requires
+internet access to install dependencies; the ZIP contains source and lockfiles.
+`--build` runs a production-style local build. `npm run dev:web` starts only the
+dashboard using the configured backend URL; use the complete stack for local testing.
 
-Default mode is PAPER with **₹2,000 total virtual capital**, split between venue accounts. The local launcher supports paper, shadow and replay modes. Provider access, optional streams and live execution are disabled by default.
+Default local mode is PAPER with **₹2,000 total virtual capital**, split between venue accounts. The local launcher always uses PAPER. Provider access, optional streams and live execution are disabled by default.
+
+For automatic paper trading, set `PAPER_MARKET_DATA_ENABLED=true` in `.env` and
+restart `npm run dev`. Open **Automation & security → Automatic paper trading**,
+leave **CoinDCX public market data** selected, and click **Prepare and start PAPER**.
+The background setup discovers affordable INR markets, imports closed 15-minute
+candles, trains and backtests a candidate, selects it for paper use, and enables
+the watchlist. Setup progress, errors, and current decisions are shown on the page.
+CoinDCX public data does not require its private API secret. Selecting Upstox later
+requires a current `UPSTOX_ACCESS_TOKEN`; the local launcher loads only that token
+and its expiry when market-data access is enabled.
+
+The worker checks the watchlist approximately every ten seconds after completing
+each cycle. It can return `NO_TRADE` when signal, freshness, spread or risk checks
+fail. A prepared strategy is not proof of profitability. The pause button cancels
+pending automatic entries and continues quoting open paper positions for protective
+exits. Keep the local backend running; local SQLite and paper records are not
+published to GitHub or merged into cloud trading records.
 
 ## Implemented software
 

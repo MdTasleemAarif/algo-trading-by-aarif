@@ -5,6 +5,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from app.platform.contracts import TradingError, aware, money
+from app.platform.live_ledger import statement_totals
 from app.platform.store import now
 
 ZERO = Decimal("0")
@@ -36,11 +37,12 @@ def history(store, venue=None, from_date=None, to_date=None, limit=100, offset=0
         orders = tx.all("live_orders")
         fills = tx.all("live_fills")
         adjustments = tx.all("live_adjustments")
+        journals = {row["id"]:row for row in tx.all("live_ledger")}
         resolutions = {row["fill_id"]: row for row in tx.all("charge_resolutions")}
         instruments = {(row["venue"], row["instrument_id"]): row for row in tx.all("instruments")}
-    latest = {}
-    for adjustment in sorted(adjustments, key=lambda row: aware(row["ts"])):
-        latest[adjustment["fill_id"]] = adjustment
+    by_fill = defaultdict(list)
+    for adjustment in adjustments:
+        by_fill[adjustment["fill_id"]].append(adjustment)
     grouped = defaultdict(list)
     for fill in fills:
         grouped[fill["job_id"]].append(fill)
@@ -65,12 +67,13 @@ def history(store, venue=None, from_date=None, to_date=None, limit=100, offset=0
         tds = ZERO
         charges_complete = True
         for fill in executions:
-            adjustment = latest.get(fill["id"])
+            adjustment = by_fill.get(fill["id"])
             resolution = resolutions.get(fill["id"])
             charges_complete = charges_complete and bool(fill.get("charges_complete") or adjustment or resolution)
             if adjustment:
-                fees += money(adjustment["fee_total_inr"])
-                tds += money(adjustment["tds_total_inr"])
+                fill_fee, fill_tds = statement_totals(fill,adjustment,journals)
+                fees += fill_fee
+                tds += fill_tds
             else:
                 asset = fill.get("fee_asset")
                 amount = money(fill.get("fee_amount") or "0")

@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi.testclient import TestClient
@@ -69,6 +70,22 @@ class TradingHistoryTests(unittest.TestCase):
         self.assertEqual(result["summary"]["trades_closed"], 0)
         self.assertIsNone(result["summary"]["win_rate_pct"])
         self.assertIsNone(result["items"][0]["net_pnl"])
+
+    def test_statement_corrections_with_equal_or_backwards_clocks_use_booked_deltas(self):
+        self.fill("buy", "BUY", "1", "100", fee=None)
+        self.fill("sell", "SELL", "1", "110")
+        timestamps=["2026-12-05T10:00:00+00:00"]*2+["2026-12-05T09:59:59+00:00"]
+        for index,(fee,tax,ts) in enumerate(zip(("2","3","1"),("3","4","2"),timestamps)):
+            with patch("app.platform.live_ledger.now",return_value=ts):
+                result=statement_charge(self.store,"buy",f"clock-statement-{index}",fee,tax,"test")
+                repeated=statement_charge(self.store,"buy",f"clock-statement-{index}",fee,tax,"test")
+            self.assertEqual(result,repeated)
+            row=history(self.store)["items"][0]
+            self.assertEqual(Decimal(row["fees_inr"]),Decimal(fee)+1)
+            self.assertEqual(Decimal(row["tds_credit_inr"]),Decimal(tax)+2)
+            self.assertEqual(Decimal(row["net_pnl"]),Decimal("9")-Decimal(fee))
+            self.assertEqual(Decimal(row["gross_pnl"]),10)
+        self.assertEqual(len(self.store.list("live_adjustments")),3)
 
     def test_dates_use_india_time_and_filters_do_not_mix_paper(self):
         self.fill("buy", "BUY", "1", "100", at="2026-01-01T17:00:00+00:00")

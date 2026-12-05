@@ -42,6 +42,16 @@ class ProtectionSupervisor:
         if not self.leadership.valid():
             return False
         order = self.store.read("live_orders", identifier, {})
+        if operation == "place" and order.get("purpose") == "ENTRY":
+            from app.platform.execution_mode import mode_allowed
+            with self.store.transaction(False) as tx:
+                if not mode_allowed(tx, live=True):
+                    return False
+                import os
+                if os.getenv("RUNTIME_MODE_SWITCH_ENABLED", "false").lower() == "true":
+                    activation=tx.get("live_activations",self.venue,{})
+                    if not activation.get("enabled") or activation.get("database_binding")!=self.store.binding or not activation.get("expires_at") or aware(activation["expires_at"])<=datetime.now(timezone.utc):
+                        return False
         expected = "SUBMITTING" if operation == "place" else "CANCELLING"
         return order.get("venue") == self.venue and order.get("state") == expected and order.get("writer_epoch") == self.epoch
 
@@ -62,6 +72,14 @@ class ProtectionSupervisor:
         digest = hashlib.sha256(canonical(plan).encode()).hexdigest()
         key = hashlib.sha256((self.venue + ":" + plan["request_id"]).encode()).hexdigest()[:30]
         with self.store.transaction() as tx:
+            from app.platform.execution_mode import mode_allowed
+            if not mode_allowed(tx, live=True):
+                raise TradingError("LIVE_MODE_NOT_SELECTED")
+            import os
+            if os.getenv("RUNTIME_MODE_SWITCH_ENABLED", "false").lower() == "true":
+                activation=tx.get("live_activations",self.venue,{})
+                if not activation.get("enabled") or activation.get("database_binding")!=self.store.binding or not activation.get("expires_at") or aware(activation["expires_at"])<=datetime.now(timezone.utc):
+                    raise TradingError("LIVE_ACTIVATION_REQUIRED")
             old = tx.get("live_jobs", key)
             if old:
                 if old["plan_hash"] != digest:

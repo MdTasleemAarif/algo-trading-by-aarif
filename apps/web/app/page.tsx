@@ -1,9 +1,13 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { ApiError, requestApi } from './api';
 import Operations from './operations';
 import Advanced from './advanced';
 import TradingHistory from './history';
+import ModeControl from './mode-control';
+import DecisionDashboard from './decision-dashboard';
+import RiskSettings from './risk-settings';
 
 type Row = Record<string, unknown>;
 type Snapshot = {
@@ -14,7 +18,7 @@ type Snapshot = {
   instruments: Row[]; quotes: Row[]; news: Row[];
 };
 type Session = { username: string; csrf: string };
-const tabs = ['Overview', 'Positions', 'Orders', 'Research', 'Risk & controls', 'News', 'Audit & exports','Automation & security','Advanced platform','Real Trading History'];
+const tabs = ['Overview', 'Positions', 'Orders', 'Research', 'Risk & controls', 'News', 'Audit & exports','Automation & security','Advanced platform','Real Trading History','AI Decision'];
 const txt = (x: unknown) => x === null || x === undefined ? '—' : typeof x === 'object' ? JSON.stringify(x) : String(x);
 const number = (x: unknown) => Number(x ?? 0);
 const rupee = (x: unknown) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(number(x));
@@ -46,6 +50,14 @@ export default function Home() {
   const [setup, setSetup] = useState(true);
   const [data, setData] = useState<Snapshot | null>(null);
   const [readiness, setReadiness] = useState<Row[]>([]);
+  const [readinessError, setReadinessError] = useState('');
+  const [readinessLoading, setReadinessLoading] = useState(false);
+  const [readinessVersion, setReadinessVersion] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [signingOut, setSigningOut] = useState(false);
+  const snapshotRequest = useRef<Promise<void> | null>(null);
+  const snapshotController = useRef<AbortController | null>(null);
   const [tab, setTab] = useState('Overview');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -62,33 +74,94 @@ export default function Home() {
   const [order, setOrder] = useState({ limit_price: '100.10', quantity: '1', stop_price: '99.00', target_price: '102.00' });
   const [news, setNews] = useState({ title: '', url: '', text: '' });
 
-  const api = useCallback(async (path: string, body?: unknown) => {
-    const response = await fetch(`/api${path}`, { method: body === undefined ? 'GET' : 'POST', headers: body === undefined ? {} : { 'Content-Type': 'application/json', 'X-CSRF-Token': session?.csrf ?? '' }, body: body === undefined ? undefined : JSON.stringify(body), credentials: 'same-origin', cache: 'no-store' });
-    const payload = await response.json();
-    if (!response.ok) {
-      if (response.status === 401 && path !== '/auth/login') setSession(null);
-      throw new Error(txt(payload.error ?? payload.detail ?? 'Request failed'));
+  const api = useCallback(async (path: string, body?: unknown, signal?: AbortSignal) => {
+    try { return await requestApi(path, body, session?.csrf, signal); }
+    catch (error) {
+      if (!signal?.aborted && error instanceof ApiError && error.status === 401 && path !== '/auth/login') {
+        setSession(null);
+        setData(null);
+      }
+      throw error;
     }
-    return payload;
   }, [session?.csrf]);
 
   useEffect(() => {
-    fetch('/api/auth/me', { cache: 'no-store' }).then(async r => { if (r.ok) setSession(await r.json()); }).catch(() => {}).finally(() => setChecked(true));
-    fetch('/api/auth/setup-status').then(r => r.json()).then(r => setSetup(r.owner_configured)).catch(() => {});
+    const controller = new AbortController();
+    requestApi('/auth/me', undefined, '', controller.signal).then(user => {
+      if (!controller.signal.aborted) setSession(user);
+    }).catch(error => {
+      if (!controller.signal.aborted && !(error instanceof ApiError && error.status === 401)) setError(error.message);
+    }).finally(() => { if (!controller.signal.aborted) setChecked(true); });
+    requestApi('/auth/setup-status', undefined, '', controller.signal).then(result => {
+      if (!controller.signal.aborted) setSetup(result.owner_configured);
+    }).catch(() => {});
+    return () => controller.abort();
   }, []);
 
-  const refresh = useCallback(async () => {
-    if (!session) return;
-    const [snapshot, ready] = await Promise.all([api('/status'), api('/readiness')]);
-    setData(snapshot); setReadiness(ready.venues);
-  }, [session, api]);
+  const refresh = useCallback((): Promise<void> => {
+    if (!session) return Promise.resolve();
+    if (snapshotRequest.current) return snapshotRequest.current;
+    const controller = new AbortController();
+    snapshotController.current = controller;
+    setLoading(true);
+    const pending = (async () => {
+      try {
+        const snapshot = await api('/status', undefined, controller.signal);
+        if (!controller.signal.aborted) { setData(snapshot); setLoadError(''); }
+      } catch (error) {
+        if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : 'Account data could not be loaded.');
+      } finally {
+        if (snapshotController.current === controller) {
+          snapshotRequest.current = null;
+          snapshotController.current = null;
+          setLoading(false);
+        }
+      }
+    })();
+    snapshotRequest.current = pending;
+    return pending;
+  }, [session?.username, api]);
 
   useEffect(() => {
-    if (!session) return;
-    refresh().catch(e => setError(e.message));
-    const timer = setInterval(() => refresh().catch(() => {}), 5000);
-    return () => clearInterval(timer);
-  }, [session, refresh]);
+    if (!session) { setData(null); setLoadError(''); setReadiness([]); return; }
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      await refresh();
+      if (active) timer = setTimeout(poll, 15000);
+    }
+    poll();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      snapshotController.current?.abort();
+      snapshotController.current = null;
+      snapshotRequest.current = null;
+    };
+  }, [session?.username, refresh]);
+
+  useEffect(() => {
+    if (!session || tab !== 'Risk & controls') return;
+    const controller = new AbortController();
+    setReadinessLoading(true);
+    setReadinessError('');
+    api('/readiness', undefined, controller.signal).then(result => {
+      if (!controller.signal.aborted) setReadiness(result.venues);
+    }).catch(error => {
+      if (!controller.signal.aborted) { setReadiness([]); setReadinessError(error.message); }
+    }).finally(() => { if (!controller.signal.aborted) setReadinessLoading(false); });
+    return () => controller.abort();
+  }, [session?.username, tab, api, readinessVersion]);
+
+  async function signOut() {
+    setSigningOut(true);
+    setError('');
+    try {
+      await api('/auth/logout', {});
+      setSession(null); setData(null); setReadiness([]); setAudit([]); setResult(null); setMessage('');
+    } catch (error) { setError(error instanceof Error ? error.message : 'Sign out failed. Please retry.'); }
+    finally { setSigningOut(false); }
+  }
 
   async function action(path: string, body: unknown = {}) {
     setBusy(true); setError(''); setMessage('');
@@ -119,12 +192,17 @@ export default function Home() {
   </main>;
 
   return <div className="shell">
-    <aside className="sidebar"><div className="brand"><span className="brandmark">A</span>ARIXA</div><div className="subbrand">TRADING RESEARCH</div><nav className="nav">{tabs.map((t, i) => <button className={tab === t ? 'selected' : ''} key={t} onClick={() => { setTab(t); setResult(null); setError(''); setMessage(''); if (t === 'Audit & exports') api('/records/audit?limit=100').then(r => setAudit(r.items)).catch(e => setError(e.message)); }}><span className="muted">{String(i + 1).padStart(2, '0')}　</span>{t}</button>)}</nav><div className="navsmall"><div className="connection"><span>Risk Guardian</span><span className="positive">Enforced</span></div><div className="connection"><span>Owner</span><span>{session.username}</span></div><button onClick={async () => { await api('/auth/logout', {}); setSession(null); }}>Sign out</button></div></aside>
-    <main className="main"><header className="topbar"><div><div className="eyebrow">Your controlled trading workspace</div><h1>{tab}</h1><span className="muted small">{data ? new Date(data.as_of).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'Loading account state…'}</span></div><div className="actions"><span className="pill amber"><span className="dot"/>{data?.mode ?? 'PAPER'} MODE</span><button onClick={() => refresh().catch(e => setError(e.message))}>↻ Refresh</button><button className="danger" disabled={busy} onClick={() => { if (confirm('Halt all new paper entries and cancel pending paper entries? Protective exits remain available.')) action('/control/GLOBAL/kill', { reason: 'Owner emergency halt from dashboard' }); }}>Halt entries</button></div></header>
+    <aside className="sidebar"><div className="brand"><span className="brandmark">A</span>ARIXA</div><div className="subbrand">TRADING RESEARCH</div><nav className="nav">{tabs.map((t, i) => <button className={tab === t ? 'selected' : ''} key={t} onClick={() => { setTab(t); setResult(null); setError(''); setMessage(''); if (t === 'Audit & exports') api('/records/audit?limit=100').then(r => setAudit(r.items)).catch(e => setError(e.message)); }}><span className="muted">{String(i + 1).padStart(2, '0')}　</span>{t}</button>)}</nav><div className="navsmall"><div className="connection"><span>Risk Guardian</span><span className="positive">Enforced</span></div><div className="connection"><span>Owner</span><span>{session.username}</span></div></div></aside>
+    <main className="main"><header className="topbar"><div><div className="eyebrow">Your controlled trading workspace</div><h1>{tab}</h1><span className="muted small">{data ? new Date(data.as_of).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : loading ? 'Loading account state…' : 'Account data unavailable'}</span></div><div className="actions"><ModeControl mode={data?.mode ?? 'PAPER'} api={api} onChanged={async mode=>{await refresh();setTab(['LIVE','LIVE_CANARY'].includes(mode)?'Real Trading History':'Overview');}}/><span className="pill amber"><span className="dot"/>{data?.mode ?? 'PAPER'} MODE</span><button disabled={loading} onClick={() => { refresh(); if (tab === 'Risk & controls') setReadinessVersion(value => value + 1); }}>{loading ? 'Refreshing…' : 'Refresh'}</button><button className="danger" disabled={busy} onClick={() => { if (confirm('Halt all new paper entries and cancel pending paper entries? Protective exits remain available.')) action('/control/GLOBAL/kill', { reason: 'Owner emergency halt from dashboard' }); }}>Halt entries</button><button disabled={signingOut} onClick={signOut}>{signingOut ? 'Signing out…' : 'Sign out'}</button></div></header>
     {error && <div role="alert" className="error">{error}</div>}{message && <div className="success">{message}</div>}
-    {!data ? <div className="card muted">Loading verified local records…</div> : <>
+    {data && loadError && <div role="alert" className="notice warn">{loadError} Showing the last received account data.</div>}
+    {!data ? <section className="card" aria-live="polite">{loading ? <p className="muted">Loading account records…</p> : <><h2>Account data unavailable</h2><p>{loadError || 'The backend has not returned account records yet.'}</p><button onClick={() => refresh()}>Retry connection</button></>}</section> : <>
+      {tab === 'Risk & controls' && readinessLoading && <div role="status" className="notice">Checking live readiness…</div>}
+      {tab === 'Risk & controls' && readinessError && <div role="alert" className="notice warn">{readinessError} Live readiness is unavailable. <button onClick={() => setReadinessVersion(value => value + 1)}>Retry readiness check</button></div>}
       {tab === 'Automation & security' && <Operations api={api} instruments={data.instruments} mode={data.mode} onRecovery={codes=>{setRecoveryCodes(codes);setSession(null);}}/>}
       {tab === 'Advanced platform' && <Advanced api={api} instruments={data.instruments}/>}
+      {tab === 'AI Decision' && <DecisionDashboard api={api} instruments={data.instruments}/>}
+      {tab === 'Risk & controls' && <RiskSettings policy={data.policy} api={api} onSaved={refresh}/>}
       {tab === 'Real Trading History' && <TradingHistory api={api}/>}
       {tab === 'Overview' && <>
         {['LIVE','LIVE_CANARY'].includes(data.mode) && <div className="notice warn">This overview shows virtual paper history. Actual broker positions, orders and protection appear under Automation &amp; security.</div>}

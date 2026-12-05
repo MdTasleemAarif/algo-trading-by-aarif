@@ -1,5 +1,5 @@
 'use client';
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 type Row = Record<string, unknown>;
 type Api = (path: string, body?: unknown) => Promise<any>;
 const text = (value: unknown) => value == null ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
@@ -26,12 +26,33 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
   const [source,setSource]=useState('');
   const [notes,setNotes]=useState('');
   const [allocation,setAllocation]=useState('1000');
+  const [paperUpstox,setPaperUpstox]=useState(false);
+  const [paperCoin,setPaperCoin]=useState(true);
+  const loaded = useRef(false);
 
   async function refresh() {
     const [l,w,m]=await Promise.all([api('/live/status'),api('/automation/status'),api('/auth/mfa/status')]);
     setLive(l);setWorker(w);setMfa(m);
+    if (!loaded.current) {
+      setEnabled(Boolean(w.configuration?.enabled));
+      setWatchlist(JSON.stringify(w.configuration?.watchlist ?? [], null, 2));
+      loaded.current = true;
+    }
   }
   useEffect(()=>{ refresh().catch(e=>setError(e.message)); },[api]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const status = await api('/automation/status');
+        if (active) setWorker(status);
+      } catch (error) { if (active) setError(error instanceof Error ? error.message : 'Automation status unavailable'); }
+      if (active) timer = setTimeout(poll, 5000);
+    }
+    timer = setTimeout(poll, 3000);
+    return () => { active = false; clearTimeout(timer); };
+  }, [api]);
   async function run(path:string,body:unknown={}) {
     setBusy(true);setError('');
     try { const r=await api(path,body);setResult(r);await refresh();return r; }
@@ -40,9 +61,39 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
   }
   function submit(event:FormEvent,path:string,body:unknown) { event.preventDefault();run(path,body); }
   const rows=(key:string)=>(live[key] as Row[]|undefined)??[];
+  const setup = (worker.setup as Row | undefined) ?? {};
+  const configuration = (worker.configuration as Row | undefined) ?? {};
+  const cycle = (worker.worker as Row | undefined) ?? {};
+  const preparing = setup.state === 'RUNNING';
+  const setupRows = (setup.results as Row[] | undefined) ?? [];
 
   return <>
     {error && <div role="alert" className="error">{error}</div>}
+    {mode === 'PAPER' && <section className="card section">
+      <div className="cardhead"><h2>Automatic paper trading</h2><span className="pill amber">{configuration.enabled ? 'ENABLED' : 'OFF'}</span></div>
+      <p>Prepare market history, train a strategy, run a backtest, and start automatic decisions using virtual money. A trade is taken only when the signal and risk checks pass.</p>
+      <div className="actions">
+        <label><input type="checkbox" style={{width:'auto'}} checked={paperCoin} disabled={busy||preparing} onChange={e=>setPaperCoin(e.target.checked)}/> CoinDCX public market data</label>
+        <label><input type="checkbox" style={{width:'auto'}} checked={paperUpstox} disabled={busy||preparing} onChange={e=>setPaperUpstox(e.target.checked)}/> Upstox (requires a current access token)</label>
+      </div>
+      <div className="actions section">
+        <button disabled={busy||preparing||Boolean(configuration.enabled)||(!paperCoin&&!paperUpstox)} onClick={async()=>{
+          const venues = [...(paperCoin?['COINDCX']:[]),...(paperUpstox?['UPSTOX']:[])];
+          await run('/automation/paper/setup',{venues,limit_per_venue:1});
+        }}>{preparing?'Preparing paper automation…':'Prepare and start PAPER'}</button>
+        <button disabled={busy||!configuration.enabled} onClick={async()=>{
+          const saved = configuration.watchlist ?? [];
+          await run('/automation',{enabled:false,watchlist:saved});
+          setEnabled(false);
+        }}>Pause new automatic decisions</button>
+      </div>
+      {Boolean(setup.state) && <div role="status" className="notice"><strong>{text(setup.state)}</strong> · {text(setup.stage)}</div>}
+      {setupRows.length > 0 && <Records rows={setupRows} fields={['venue','symbol','state','reason','holdout_samples','backtest_trades']}/>}
+      <h3 className="section">Current automatic decisions</h3>
+      <p className="small muted">Last cycle: {cycle.ts ? new Date(text(cycle.ts)).toLocaleString() : 'Waiting for the worker'}. No eligible signal can mean no trades.</p>
+      <Records rows={(cycle.outcomes as Row[]|undefined)??[]} fields={['venue','instrument','instrument_id','decision','status','reason']}/>
+      <p className="small muted">Virtual capital stays separate from broker balances. Stop, target, freshness, allocation and loss limits remain active. Keep the local backend running.</p>
+    </section>}
     <div className="columns"><section className="card"><h2>Automation watchlist</h2><p className="muted">Select up to 10 permitted instruments. The worker can abstain. Live entries also require a validated champion, current account evidence and the independent supervisor.</p>
       <form onSubmit={e=>{e.preventDefault();try{run('/automation',{enabled,watchlist:JSON.parse(watchlist)});}catch{setError('Watchlist must be a JSON array.');}}}>
         <label htmlFor="watchlist">Watchlist JSON</label><textarea id="watchlist" rows={6} value={watchlist} onChange={e=>setWatchlist(e.target.value)}/>
