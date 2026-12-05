@@ -46,23 +46,32 @@ class PostgresContracts(unittest.TestCase):
     def test_api_pool_reuses_connections_rolls_back_and_replaces_a_closed_connection(self):
         self.store.enable_pool(2)
         try:
-            with self.store.transaction(False) as tx:
-                first=tx.sql("SELECT pg_backend_pid()").fetchone()[0]
-            with self.store.transaction(False) as tx:
-                self.assertEqual(tx.sql("SELECT pg_backend_pid()").fetchone()[0],first)
+            identities=[]
+            for _ in range(8):
+                with self.store.transaction(False) as tx:
+                    identities.append(tx.sql("SELECT pg_backend_pid()").fetchone()[0])
+            # A pool can alternate members; it must reuse its bounded set.
+            self.assertLessEqual(len(set(identities)),2)
+            self.assertLess(len(set(identities)),len(identities))
             with self.assertRaises(RuntimeError):
                 with self.store.transaction() as tx:
                     tx.put("pooled","aborted",{"value":1})
                     raise RuntimeError("rollback fixture")
             self.assertIsNone(self.store.read("pooled","aborted"))
+            self.assertLessEqual(self.store._pool.get_stats()["pool_size"],2)
             # Simulate an idle connection lost before the next operation, not an
             # uncertain submitted order. The checkout check must replace it.
+            # A single-member pool makes replacement deterministic.
+            self.store.close()
+            self.store.enable_pool(1)
             with self.store._pool.connection() as connection:
+                lost=connection.execute("SELECT pg_backend_pid()").fetchone()[0]
+                connection.commit()
                 connection.close()
             with self.store.transaction(False) as tx:
                 second=tx.sql("SELECT pg_backend_pid()").fetchone()[0]
-            self.assertNotEqual(first,second)
-            self.assertLessEqual(self.store._pool.get_stats()["pool_size"],2)
+            self.assertNotEqual(lost,second)
+            self.assertLessEqual(self.store._pool.get_stats()["pool_size"],1)
         finally:
             self.store.close()
 
