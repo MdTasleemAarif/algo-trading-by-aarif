@@ -115,6 +115,7 @@ class Store:
         self.database_url = database_url
         self.lock = threading.RLock()
         self.postgres = bool(database_url)
+        self._pool = None
         self.binding = database_binding(database_url) if self.postgres else hashlib.sha256(str(Path(path).resolve()).encode()).hexdigest()
         if not initialize:
             if not self.postgres:
@@ -137,6 +138,10 @@ class Store:
 
     @contextmanager
     def _connection(self):
+        if self.postgres and self._pool is not None:
+            with self._pool.connection() as connection:
+                yield connection
+            return
         if self.postgres:
             import psycopg
             settings = {key: os.environ[variable] for key, variable in (("sslmode", "PGSSLMODE"), ("sslrootcert", "PGSSLROOTCERT")) if os.getenv(variable)}
@@ -149,6 +154,21 @@ class Store:
             yield connection
         finally:
             connection.close()
+
+    def enable_pool(self, size: int = 2) -> None:
+        """Reuse a bounded number of TLS connections in long-running API processes."""
+        if not self.postgres or self._pool is not None:
+            return
+        from psycopg_pool import ConnectionPool
+        settings = {key: os.environ[variable] for key, variable in (("sslmode", "PGSSLMODE"), ("sslrootcert", "PGSSLROOTCERT")) if os.getenv(variable)}
+        self._pool = ConnectionPool(self.database_url, kwargs={**settings,"connect_timeout":10},
+            min_size=1, max_size=max(1,min(4,size)), timeout=10, max_idle=60, max_lifetime=300,
+            reconnect_timeout=10, check=ConnectionPool.check_connection, open=True)
+
+    def close(self) -> None:
+        if self._pool is not None:
+            self._pool.close()
+            self._pool = None
 
     @contextmanager
     def transaction(self, write: bool = True) -> Iterator[Transaction]:

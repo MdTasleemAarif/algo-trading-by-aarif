@@ -178,6 +178,8 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
         from app.platform.configuration import require_runtime_configuration
         require_runtime_configuration()
     storage = store or Store(os.getenv("PLATFORM_DB_PATH", "data/platform.db"), os.getenv("DATABASE_URL", ""))
+    if store is None:
+        storage.enable_pool(2)
     platform = TradingPlatform(storage, os.getenv("TRADING_MODE", "PAPER"))
     auth = Authentication(storage)
     if os.getenv("ADMIN_PASSWORD") and not storage.list("users"):
@@ -194,14 +196,20 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
 
     @asynccontextmanager
     async def lifespan(application):
-        reconciliation = platform.reconcile()
-        if start_worker and reconciliation["healthy"]:
-            await worker.start()
-            await feeds.start()
-        yield
-        await paper_setup.stop()
-        await worker.stop()
-        await feeds.stop()
+        try:
+            reconciliation = platform.reconcile()
+            if start_worker and reconciliation["healthy"]:
+                await worker.start()
+                await feeds.start()
+            yield
+        finally:
+            try:
+                await paper_setup.stop()
+                await worker.stop()
+                await feeds.stop()
+            finally:
+                if store is None:
+                    storage.close()
 
     app = FastAPI(title="Arixa Trading Research Platform", version="5.0.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.platform, app.state.auth, app.state.worker = platform, auth, worker

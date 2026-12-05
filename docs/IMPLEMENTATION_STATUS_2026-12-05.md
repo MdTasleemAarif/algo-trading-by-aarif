@@ -74,6 +74,13 @@ new behavior extends the active `app.platform` runtime and the existing store.
   LIVE, reset money/history, override entry checks or force trades. Recovery state
   is displayed separately from initial setup. Model validity is rechecked at
   paper entry submission and before additional entry fills; existing exits remain.
+- The hosted browser acceptance found analysis timeouts under concurrent account
+  polling. Analysis now reads history, instrument, orders and worker state in one
+  snapshot. The API reuses at most two PostgreSQL connections, checks connections
+  before checkout and closes the pool on shutdown; writer locks and atomic
+  rollback remain unchanged. A read-only laptop-to-Supabase benchmark measured
+  median transaction time of 0.750 seconds with reuse versus 1.812 seconds with
+  new connections. This is a connection benchmark, not a live-trading capacity test.
 
 The new technical analysis is **research evidence only**. It does not silently
 replace the features of existing trained models, vote a strategy into production,
@@ -178,7 +185,7 @@ configuration and approval are deferred until that venue is resumed.
 
 ## Validation and current limitations
 
-The latest Python run completed **256 tests: 255 passed and one external-environment
+The latest Python run completed **257 tests: 256 passed and one external-environment
 test skipped**, with no failures. The TypeScript check and production Next.js build
 passed. All **26 local stack/browser workflow checks passed**, including
 authentication/CSRF, paper entry/fill/exit, ledger reconciliation, MFA/recovery,
@@ -196,9 +203,11 @@ exercise captured versus future candle revisions and missing historical bars,
 check promotion races, expired-leader replacement, pause/mode changes, timeout,
 retry cooldown and secret-restricted child environments. Stale automatic paper
 models cannot submit or continue filling entries. The PostgreSQL CI contracts
-also exercise bulk writes/rollback and paper promotion/recovery fences.
-Latest local test evidence: `evidence/recovery-unit-tests.log`,
-`evidence/recovery-web-build.log` and `evidence/recovery-e2e.json`.
+also exercise bulk writes/rollback, paper promotion/recovery fences, actual pooled
+connection reuse, aborted transactions and replacement of a closed connection.
+Latest local test evidence: `evidence/database-reuse-unit-tests.log`,
+`evidence/recovery-web-build.log`, `evidence/database-reuse-e2e.json` and
+`evidence/database-reuse-benchmark.json`.
 
 The owner's actual local account also passed desktop/mobile browser checks with
 CoinDCX public-data BTC/INR analysis, no JavaScript errors and no real orders/fills.

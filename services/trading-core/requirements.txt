@@ -6,6 +6,7 @@ pydantic==2.14.0
 numpy==2.3.5
 scikit-learn==1.8.0
 psycopg[binary]==3.2.12
+psycopg-pool==3.2.8
 cryptography==50.0.2
 upstox-python-sdk==2.30.0
 python-socketio[asyncio_client]==5.17.0

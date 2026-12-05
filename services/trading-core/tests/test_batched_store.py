@@ -97,3 +97,15 @@ class BatchedStoreTests(unittest.TestCase):
         self.assertEqual(result['fills'],0)
         self.assertLessEqual(len(reads),3)
         self.assertEqual(platform.snapshot()['equity'],'2000')
+
+    def test_analysis_reads_market_history_worker_and_orders_in_one_snapshot(self):
+        from app.main import seed_demonstration
+        from app.platform.analysis_api import report
+        platform=TradingPlatform(self.store)
+        seed_demonstration(platform,'test')
+        original=Transaction.sql;queries=[]
+        def observe(tx,query,args=()):queries.append(query);return original(tx,query,args)
+        with patch.object(Transaction,'sql',observe):result=report(self.store,'COINDCX','PAPER_COIN','15m')
+        self.assertEqual(result['closed_candles'],640)
+        self.assertEqual(result['venue'],'COINDCX')
+        self.assertEqual(len(queries),1)

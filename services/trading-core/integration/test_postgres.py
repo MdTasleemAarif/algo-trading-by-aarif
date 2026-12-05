@@ -43,6 +43,29 @@ class PostgresContracts(unittest.TestCase):
             with self.store.transaction() as tx:tx.put("money","broken",{"cash":"1000"});raise ValueError("rollback")
         self.assertIsNone(self.store.read("money","broken"))
 
+    def test_api_pool_reuses_connections_rolls_back_and_replaces_a_closed_connection(self):
+        self.store.enable_pool(2)
+        try:
+            with self.store.transaction(False) as tx:
+                first=tx.sql("SELECT pg_backend_pid()").fetchone()[0]
+            with self.store.transaction(False) as tx:
+                self.assertEqual(tx.sql("SELECT pg_backend_pid()").fetchone()[0],first)
+            with self.assertRaises(RuntimeError):
+                with self.store.transaction() as tx:
+                    tx.put("pooled","aborted",{"value":1})
+                    raise RuntimeError("rollback fixture")
+            self.assertIsNone(self.store.read("pooled","aborted"))
+            # Simulate an idle connection lost before the next operation, not an
+            # uncertain submitted order. The checkout check must replace it.
+            with self.store._pool.connection() as connection:
+                connection.close()
+            with self.store.transaction(False) as tx:
+                second=tx.sql("SELECT pg_backend_pid()").fetchone()[0]
+            self.assertNotEqual(first,second)
+            self.assertLessEqual(self.store._pool.get_stats()["pool_size"],2)
+        finally:
+            self.store.close()
+
     def test_batched_upserts_prefetch_and_rollback(self):
         with self.store.transaction() as tx:
             tx.prefetch(("bulk-fixture",))

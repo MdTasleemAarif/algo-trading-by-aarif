@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 
 from app.platform.contracts import TradingError, aware
-from app.platform.research import TIMEFRAMES, datasets
+from app.platform.research import TIMEFRAMES, transaction_datasets
 from app.platform.technical_analysis import analyse
 
 
@@ -28,7 +28,13 @@ def resample(rows, source_seconds, target_seconds, timeframe):
 
 
 def report(store, venue, instrument, timeframe):
-    histories = datasets(store,venue,instrument)
+    with store.transaction(False) as tx:
+        tx.prefetch(("candles","candle_resolutions","candle_revisions","worker_status","orders","instruments"))
+        if not tx.get("instruments",f"{venue}:{instrument}"):
+            raise TradingError("INVALID_ANALYSIS_INSTRUMENT_OR_TIMEFRAME")
+        histories = transaction_datasets(tx,venue,instrument)
+        worker = tx.get("worker_status", "automation", {})
+        orders = sorted([o for o in tx.all("orders") if o["venue"]==venue and o["instrument_id"]==instrument],key=lambda o:o["ts"],reverse=True)
     rows = histories.get(timeframe,[])
     result = analyse(rows, timeframe)
     alignment=[]
@@ -46,9 +52,7 @@ def report(store, venue, instrument, timeframe):
     alignment.extend({"timeframe":target,"status":"LONGER_HISTORY_AND_CALENDAR_AGGREGATION_REQUIRED"} for target in ("1w","1mo"))
     directions={r["direction"] for r in alignment if r.get("direction") and r["direction"]!="SIDEWAYS"}
     result.update(timeframe_alignment=alignment,timeframe_conflict=len(directions)>1)
-    worker = store.read("worker_status", "automation", {})
     decisions = [d for d in worker.get("outcomes", []) if d.get("venue")==venue and (d.get("instrument") or d.get("instrument_id"))==instrument and d.get("timeframe","15m")==timeframe]
-    orders = sorted([o for o in store.list("orders") if o["venue"]==venue and o["instrument_id"]==instrument],key=lambda o:o["ts"],reverse=True)
     result.update(venue=venue,instrument_id=instrument,last_automatic_decision=decisions[-1] if decisions else None,decision_at=worker.get("ts"),
                   last_paper_order={k:orders[0].get(k) for k in ("mode","side","status","quantity","limit_price","stop_price","target_price","planned_risk","strategy_version","model_version")} if orders else None)
     return result
@@ -59,6 +63,6 @@ def install(app, store, owner):
 
     @app.get("/analysis")
     def analysis(venue: str, instrument_id: str, timeframe: str="15m", user=Depends(owner)):
-        if venue not in {"COINDCX","UPSTOX"} or timeframe not in TIMEFRAMES or not store.read("instruments", f"{venue}:{instrument_id}"):
+        if venue not in {"COINDCX","UPSTOX"} or timeframe not in TIMEFRAMES:
             raise TradingError("INVALID_ANALYSIS_INSTRUMENT_OR_TIMEFRAME")
         return report(store, venue, instrument_id, timeframe)
