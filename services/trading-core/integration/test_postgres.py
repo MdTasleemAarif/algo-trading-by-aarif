@@ -1,6 +1,7 @@
 """Dedicated CI PostgreSQL contracts. Explicit disposable DSN is mandatory."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime,timedelta,timezone
+import hashlib
 import os,sys,unittest
 from pathlib import Path
 from urllib.parse import urlparse,urlunparse,parse_qsl,urlencode,quote
@@ -8,7 +9,7 @@ from uuid import uuid4
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import psycopg
 from psycopg import sql
-from app.platform.store import Store
+from app.platform.store import Store,canonical
 from app.platform.engine import TradingPlatform
 from app.platform.leadership import ServiceLease
 from app.platform.streaming import TickPipeline
@@ -66,6 +67,38 @@ class PostgresContracts(unittest.TestCase):
         with self.store.transaction() as tx:
             row=tx.get("service_leases","EXECUTION:UPSTOX");row["expires_at"]=(datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat();tx.put("service_leases","EXECUTION:UPSTOX",row)
         self.assertGreater(b.acquire()["epoch"],first["epoch"]);self.assertFalse(a.valid())
+
+    def test_paper_promotion_lineage_and_recovery_use_postgres_fences(self):
+        from app.platform.paper_recovery import PaperModelRecovery
+        from app.platform.research import dataset,import_candles,promote_paper
+        platform=TradingPlatform(self.store)
+        item={"venue":"COINDCX","instrument_id":"FIXTURE","timeframe":"15m"}
+        ts=(datetime.now(timezone.utc)-timedelta(hours=1)).isoformat()
+        row={**item,"ts":ts,"open":"100","high":"101","low":"99","close":"100","volume":"100"}
+        import_candles(self.store,[row],"VENUE_BACKFILL","test")
+        rows=dataset(self.store,"COINDCX","FIXTURE","15m")
+        model={**item,"id":"lineage-fixture","status":"CANDIDATE","live_eligible":False,
+               "data_scope":{"first_ts":ts,"last_ts":ts},"metrics":{"holdout_samples":50},
+               "dataset_sha256":hashlib.sha256(canonical(rows).encode()).hexdigest()}
+        with self.store.transaction() as tx:
+            tx.put("models",model["id"],model)
+            tx.put("configuration","automation",{"enabled":True,"watchlist":[item]})
+        self.assertEqual(promote_paper(self.store,model["id"],"test")["status"],"PAPER_CHAMPION")
+        import_candles(self.store,[{**row,"volume":"200"}],"VENUE_BACKFILL","test")
+        self.assertEqual(self.store.read("models",model["id"])["status"],"REVALIDATION_REQUIRED")
+        # A candidate written after the correction must still be checked under lock.
+        with self.store.transaction() as tx:
+            tx.put("models",model["id"],model)
+        with self.assertRaisesRegex(TradingError,"MODEL_REVALIDATION_REQUIRED"):
+            promote_paper(self.store,model["id"],"test")
+        self.assertEqual(self.store.read("models",model["id"])["status"],"REVALIDATION_REQUIRED")
+        recovery=PaperModelRecovery(platform)
+        job=recovery._begin(item)
+        other=PaperModelRecovery(TradingPlatform(Store(database_url=self.test_dsn)))
+        with self.assertRaisesRegex(TradingError,"SERVICE_LEASE_HELD"):
+            other._begin(item)
+        recovery._failed(job,"TEST_COMPLETE")
+        recovery.lease.release()
 
     def test_durable_market_events_and_audit(self):
         platform=TradingPlatform(self.store)

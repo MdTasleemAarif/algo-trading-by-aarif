@@ -22,6 +22,35 @@ def candle(row: dict) -> Candle:
     return Candle(Venue(row["venue"]), row["instrument_id"], row["timeframe"], aware(row["ts"]), *(money(row[k], True) for k in ("open", "high", "low", "close")), money(row["volume"]))
 
 
+def model_uses_candle(model: dict, row: dict) -> bool:
+    """Paper lineage includes fitting, calibration and holdout, not future bars."""
+    if model.get("live_eligible") or model.get("status") == "APPROVED_CHAMPION":
+        return True  # Live approvals retain conservative data-revision handling.
+    if model.get("status") == "RETIRED":
+        return False
+    try:
+        scope = model.get("data_scope")
+        if scope:
+            first, last = aware(scope["first_ts"]), aware(scope["last_ts"])
+            if first > last:
+                return True
+            return first <= aware(row["ts"]) <= last
+        # Legacy paper models cannot have seen a candle closed after creation.
+        return aware(row["available_at"]) <= aware(model["ts"])
+    except (KeyError, TypeError, ValueError, TradingError):
+        return True  # Unknown provenance must fail closed.
+
+
+def invalidate_models(tx, row, key, reason):
+    for model in tx.all("models"):
+        if (model["venue"], model["instrument_id"], model["timeframe"]) != (row["venue"], row["instrument_id"], row["timeframe"]):
+            continue
+        if model_uses_candle(model, row):
+            model.update(previous_status=model.get("status"), status="REVALIDATION_REQUIRED", live_eligible=False,
+                         data_revision_at=now(), data_revision_key=key, revalidation_reason=reason)
+            tx.put("models", model["id"], model)
+
+
 def import_candles(store: Store, rows: list[dict], source: str, actor: str) -> dict:
     if not 1 <= len(rows) <= 20000:
         raise TradingError("CANDLE_BATCH_LIMIT")
@@ -62,13 +91,11 @@ def import_candles(store: Store, rows: list[dict], source: str, actor: str) -> d
                 if source=="VENUE_BACKFILL":
                     tx.put("candle_resolutions",key,{"key":key,"revision_key":f"{key}:{item['ingested_at']}","resolved_at":now(),"source":"VERIFIED_VENUE_REPAIR"})
                     if changed:
-                        for model in tx.all("models"):
-                            if model["venue"]==item["venue"] and model["instrument_id"]==item["instrument_id"] and model["timeframe"]==item["timeframe"]:
-                                model.update(status="REVALIDATION_REQUIRED",live_eligible=False,data_revision_at=now())
-                                tx.put("models",model["id"],model)
+                        invalidate_models(tx, item, key, "CAPTURED_CANDLE_REVISED")
                 continue
             if not previous:
                 new_candles.append((key,item))
+                invalidate_models(tx, item, key, "CAPTURED_HISTORY_GAP_FILLED")
         tx.put_many("candles",new_candles)
         tx.event(actor, "CANDLES_IMPORTED", {"count": len(parsed), "source": source})
     return {"received": len(parsed), "source": source, "revision_policy": "first-observation-immutable"}
@@ -82,9 +109,14 @@ def datasets(store: Store, venue: str, instrument: str) -> dict[str,list[dict]]:
     """Read the instrument's corrected history for all timeframes consistently."""
     with store.transaction(False) as tx:
         tx.prefetch(("candles","candle_resolutions","candle_revisions"))
-        rows=[r for r in tx.all("candles") if r["venue"]==venue and r["instrument_id"]==instrument]
-        resolutions={r["key"]:r for r in tx.all("candle_resolutions")}
-        revisions=tx.all("candle_revisions")
+        return transaction_datasets(tx, venue, instrument)
+
+
+def transaction_datasets(tx, venue: str, instrument: str) -> dict[str,list[dict]]:
+    """Also usable under the promotion writer lock to fence data changes."""
+    rows=[r for r in tx.all("candles") if r["venue"]==venue and r["instrument_id"]==instrument]
+    resolutions={r["key"]:r for r in tx.all("candle_resolutions")}
+    revisions=tx.all("candle_revisions")
     for i,row in enumerate(rows):
         key=f'{venue}:{instrument}:{row["timeframe"]}:{row["ts"]}'
         if key in resolutions:
@@ -213,7 +245,7 @@ def train(store: Store, venue: str, instrument: str, timeframe: str, horizon: in
     metrics = {"samples": len(x), "holdout_samples": len(truth), "selected_holdout": int(selected.sum()), "brier": float(np.mean((prob - (truth > 0)) ** 2)), "return_mae_pct": float(np.mean(abs(prediction - truth))), "selected_mean_net_return_pct": float(chosen.mean()) if len(chosen) else 0, "mean_net_return_95_interval": interval, "walk_forward": folds, "cost_assumption_pct": cost_pct, "purge_bars": horizon + 1, "holdout_start_ts": rows[indices[holdout_start]]["ts"], "selection_rule": "p(net-positive)>=0.60 and expected_net_return>=0.15%; fixed before holdout", "caveat": "Overlapping hypothetical labels are not executed portfolio P&L"}
     artifact.update(features=names, horizon=horizon, output="Probability of positive net return over the specified horizon; binary event", feature_version=FEATURE_VERSION)
     version = str(uuid4())
-    model = {"id": version, "venue": venue, "instrument_id": instrument, "timeframe": timeframe, "status": "CANDIDATE", "artifact": artifact, "artifact_sha256": hashlib.sha256(canonical(artifact).encode()).hexdigest(), "dataset_sha256": hashlib.sha256(canonical(rows).encode()).hexdigest(), "metrics": metrics, "ts": now(), "sources": sorted({r["source"] for r in rows}), "live_eligible": False}
+    model = {"id": version, "venue": venue, "instrument_id": instrument, "timeframe": timeframe, "status": "CANDIDATE", "artifact": artifact, "artifact_sha256": hashlib.sha256(canonical(artifact).encode()).hexdigest(), "dataset_sha256": hashlib.sha256(canonical(rows).encode()).hexdigest(), "data_scope":{"first_ts":rows[0]["ts"], "last_ts":rows[-1]["ts"], "last_available_at":rows[-1]["available_at"], "candle_count":len(rows)}, "metrics": metrics, "ts": now(), "sources": sorted({r["source"] for r in rows}), "live_eligible": False}
     with store.transaction() as tx:
         tx.put("models", version, model)
         tx.event(actor, "CANDIDATE_TRAINED", {"id": version, "dataset_sha256": model["dataset_sha256"], "metrics": metrics})
@@ -326,18 +358,36 @@ def backtest(store: Store, venue: str, instrument: str, timeframe: str, actor: s
 ZERO = Decimal("0")
 
 
-def promote_paper(store: Store, model_id: str, actor: str) -> dict:
+def promote_paper(store: Store, model_id: str, actor: str, guard=None) -> dict:
+    invalidated = False
     with store.transaction() as tx:
+        tx.prefetch(("models","candles","candle_resolutions","candle_revisions"))
         model = tx.get("models", model_id)
         if not model:
             raise TradingError("MODEL_NOT_FOUND")
         if model["metrics"]["holdout_samples"] < 50:
             raise TradingError("INSUFFICIENT_HOLDOUT")
-        for old in tx.all("models"):
-            if old["venue"] == model["venue"] and old["instrument_id"] == model["instrument_id"] and old["timeframe"] == model["timeframe"] and old["status"] == "PAPER_CHAMPION":
-                old["status"] = "RETIRED"
-                tx.put("models", old["id"], old)
-        model.update(status="PAPER_CHAMPION", approved_by=actor, approved_at=now(), live_eligible=False)
-        tx.put("models", model_id, model)
-        tx.event(actor, "PAPER_MODEL_PROMOTED", {"id": model_id})
-        return model
+        if model.get("status") not in {"CANDIDATE","PAPER_CHAMPION"} or model.get("live_eligible"):
+            raise TradingError("MODEL_REVALIDATION_REQUIRED")
+        if not model.get("data_scope") or not model.get("dataset_sha256"):
+            raise TradingError("MODEL_DATA_PROVENANCE_MISSING")
+        rows = transaction_datasets(tx, model["venue"], model["instrument_id"]).get(model["timeframe"], [])
+        captured = [r for r in rows if model_uses_candle(model, r)]
+        if hashlib.sha256(canonical(captured).encode()).hexdigest() != model["dataset_sha256"]:
+            invalidated = True
+            model.update(status="REVALIDATION_REQUIRED", live_eligible=False, revalidation_reason="DATA_CHANGED_BEFORE_PROMOTION", data_revision_at=now())
+            tx.put("models", model_id, model)
+            tx.event(actor, "PAPER_PROMOTION_DATA_CHANGED", {"id":model_id})
+        else:
+            if guard:
+                guard(tx, model)
+            for old in tx.all("models"):
+                if old["venue"] == model["venue"] and old["instrument_id"] == model["instrument_id"] and old["timeframe"] == model["timeframe"] and old["status"] == "PAPER_CHAMPION":
+                    old["status"] = "RETIRED"
+                    tx.put("models", old["id"], old)
+            model.update(status="PAPER_CHAMPION", approved_by=actor, approved_at=now(), live_eligible=False)
+            tx.put("models", model_id, model)
+            tx.event(actor, "PAPER_MODEL_PROMOTED", {"id": model_id})
+    if invalidated:
+        raise TradingError("MODEL_REVALIDATION_REQUIRED")
+    return model

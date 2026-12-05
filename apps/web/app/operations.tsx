@@ -66,6 +66,7 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
   const cycle = (worker.worker as Row | undefined) ?? {};
   const preparing = setup.state === 'RUNNING';
   const setupRows = (setup.results as Row[] | undefined) ?? [];
+  const recoveryRows = (worker.recovery as Row[] | undefined) ?? [];
 
   return <>
     {error && <div role="alert" className="error">{error}</div>}
@@ -87,12 +88,13 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
           setEnabled(false);
         }}>Pause new automatic decisions</button>
       </div>
-      {Boolean(setup.state) && <div role="status" className="notice"><strong>{text(setup.state)}</strong> · {text(setup.stage)}</div>}
+      {Boolean(setup.state) && <div role="status" className="notice"><strong>Initial setup: {text(setup.state)}</strong> · {text(setup.stage)}</div>}
       {setupRows.length > 0 && <Records rows={setupRows} fields={['venue','symbol','state','reason','holdout_samples','backtest_trades']}/>}
       <h3 className="section">Current automatic decisions</h3>
       <p className="small muted">Last cycle: {cycle.ts ? new Date(text(cycle.ts)).toLocaleString() : 'Waiting for the worker'}. No eligible signal can mean no trades.</p>
       <Records rows={(cycle.outcomes as Row[]|undefined)??[]} fields={['venue','instrument','instrument_id','decision','status','reason']}/>
-      <p className="small muted">Virtual capital stays separate from broker balances. Stop, target, freshness, allocation and loss limits remain active. Keep the local backend running.</p>
+      {recoveryRows.length > 0 && <><h3 className="section">Automatic PAPER model recovery</h3><p className="small muted">Changed training history pauses entries while a replacement is trained and backtested. Failed recovery waits before retrying; it cannot approve real trading.</p><Records rows={recoveryRows} fields={['venue','instrument_id','state','stage','reason','retry_at']}/></>}
+      <p className="small muted">Virtual capital stays separate from broker balances. Stop, target, freshness, allocation and loss limits remain active. The backend must stay running. An AWS deployment continues when your laptop is off; a local backend stops with your laptop.</p>
     </section>}
     <div className="columns"><section className="card"><h2>Automation watchlist</h2><p className="muted">Select up to 10 permitted instruments. The worker can abstain. Live entries also require a validated champion, current account evidence and the independent supervisor.</p>
       <form onSubmit={e=>{e.preventDefault();try{run('/automation',{enabled,watchlist:JSON.parse(watchlist)});}catch{setError('Watchlist must be a JSON array.');}}}>

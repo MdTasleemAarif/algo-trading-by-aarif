@@ -8,6 +8,18 @@ from app.platform.contracts import aware
 from app.platform.store import now
 
 
+def training_environment(store):
+    # Child research processes do not receive broker, news or AI credentials.
+    allowed={"PATH","PYTHONPATH","VIRTUAL_ENV","SYSTEMROOT","TMPDIR","PLATFORM_DB_PATH","DATABASE_URL","PGSSLMODE","PGSSLROOTCERT","OPENBLAS_NUM_THREADS","OMP_NUM_THREADS"}
+    env={k:v for k,v in os.environ.items() if k in allowed}
+    env.update(OPENBLAS_NUM_THREADS="1",OMP_NUM_THREADS="1",PLATFORM_DB_PATH=store.path)
+    if store.database_url:
+        env["DATABASE_URL"]=store.database_url
+    else:
+        env.pop("DATABASE_URL",None)
+    return env
+
+
 async def schedule_training(store):
     if os.getenv("AUTO_RETRAIN_ENABLED","false").lower() != "true":
         return {"enabled":False}
@@ -32,9 +44,7 @@ async def schedule_training(store):
             tx.put("training_jobs",jid,job)
             tx.put("training_schedule",key,{"next_at":(current+timedelta(hours=6)).isoformat(),"job_id":jid})
         # No broker/news/LLM credentials are inherited by the training subprocess.
-        allowed={"PATH","PYTHONPATH","VIRTUAL_ENV","SYSTEMROOT","TMPDIR","PLATFORM_DB_PATH","DATABASE_URL","PGSSLMODE","PGSSLROOTCERT","OPENBLAS_NUM_THREADS","OMP_NUM_THREADS"}
-        env={k:v for k,v in os.environ.items() if k in allowed}
-        env.update(OPENBLAS_NUM_THREADS="1",OMP_NUM_THREADS="1",PLATFORM_DB_PATH=store.path)
+        env=training_environment(store)
         process=None
         try:
             process=await asyncio.create_subprocess_exec(sys.executable,"-m","app.retrain","--job-id",jid,env=env,stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)

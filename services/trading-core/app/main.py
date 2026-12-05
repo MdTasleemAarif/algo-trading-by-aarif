@@ -443,8 +443,8 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
     @app.get("/automation/status")
     def automation_status(user=Depends(owner)):
         with storage.transaction(False) as tx:
-            tx.prefetch(("configuration","worker_status","paper_setup"))
-            return {"configuration":tx.get("configuration","automation",{"enabled":False,"watchlist":[]}),"worker":tx.get("worker_status","automation",{}),"setup":tx.get("paper_setup","latest",{}),"mode":platform.mode.value}
+            tx.prefetch(("configuration","worker_status","paper_setup","paper_recovery"))
+            return {"configuration":tx.get("configuration","automation",{"enabled":False,"watchlist":[]}),"worker":tx.get("worker_status","automation",{}),"setup":tx.get("paper_setup","latest",{}),"recovery":tx.all("paper_recovery"),"mode":platform.mode.value}
 
     @app.post("/automation/paper/setup", status_code=202)
     async def prepare_automatic_paper(body: PaperSetupRequest, user=Depends(owner)):

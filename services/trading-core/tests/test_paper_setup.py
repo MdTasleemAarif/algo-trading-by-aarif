@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
 import asyncio
 from decimal import Decimal
 import os
@@ -16,7 +17,7 @@ from app.domain.types import Venue
 from app.platform.contracts import Mode, TradingError
 from app.platform.engine import TradingPlatform
 from app.platform.paper_setup import PaperSetup
-from app.platform.store import Store, now
+from app.platform.store import Store, canonical, now
 from app.platform.venues import AutomationWorker, VenueService
 
 
@@ -64,7 +65,12 @@ class PaperSetupTests(unittest.IsolatedAsyncioTestCase):
         self.tmp.cleanup()
 
     def train(self, store, venue, instrument, timeframe, horizon, actor):
-        model = {"id":uuid4().hex,"venue":venue,"instrument_id":instrument,"timeframe":timeframe,"status":"CANDIDATE","live_eligible":False,"metrics":{"holdout_samples":100},"sources":["VENUE_BACKFILL"]}
+        from app.platform.research import dataset, import_candles
+        ts = datetime.now(timezone.utc)-timedelta(minutes=30)
+        import_candles(store,[{"venue":venue,"instrument_id":instrument,"timeframe":timeframe,"ts":ts.isoformat(),"open":"100","high":"101","low":"99","close":"100","volume":"1000"}],"VENUE_BACKFILL","test-fixture")
+        rows=dataset(store,venue,instrument,timeframe)
+        # Explicit test fixture: forecasting is mocked in execution tests below.
+        model = {"id":uuid4().hex,"venue":venue,"instrument_id":instrument,"timeframe":timeframe,"status":"CANDIDATE","live_eligible":False,"metrics":{"holdout_samples":100},"sources":["VENUE_BACKFILL"],"ts":now(),"data_scope":{"first_ts":rows[0]["ts"],"last_ts":rows[-1]["ts"]},"dataset_sha256":hashlib.sha256(canonical(rows).encode()).hexdigest()}
         with store.transaction() as tx:
             tx.put("models", model["id"], model)
         return model

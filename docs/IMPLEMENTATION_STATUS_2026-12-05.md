@@ -62,6 +62,18 @@ new behavior extends the active `app.platform` runtime and the existing store.
   collection also uses batched snapshots. Worker configuration/exposure is read
   together and an unchanged history snapshot is reused within its cycle. These
   reduce quote-update delays without relaxing freshness or financial limits.
+- PAPER model lineage now records the exact training/calibration/holdout candle
+  span. Later candles cannot invalidate that historical model; actual revisions
+  or filled gaps inside its captured span still require revalidation. Live
+  approvals retain conservative invalidation. Paper promotion rechecks the
+  captured dataset hash under the database writer lock to close the training race.
+- Enabled PAPER watchlists recover a missing/invalidated model using a separate
+  credential-restricted training/backtest process. A shared lease, job deadline,
+  180-second process timeout, five-minute failure cooldown and final mode/watchlist
+  fence prevent duplicate or unauthorized activation. Recovery cannot approve
+  LIVE, reset money/history, override entry checks or force trades. Recovery state
+  is displayed separately from initial setup. Model validity is rechecked at
+  paper entry submission and before additional entry fills; existing exits remain.
 
 The new technical analysis is **research evidence only**. It does not silently
 replace the features of existing trained models, vote a strategy into production,
@@ -166,7 +178,7 @@ configuration and approval are deferred until that venue is resumed.
 
 ## Validation and current limitations
 
-The latest Python run completed **240 tests: 239 passed and one external-environment
+The latest Python run completed **256 tests: 255 passed and one external-environment
 test skipped**, with no failures. The TypeScript check and production Next.js build
 passed. All **26 local stack/browser workflow checks passed**, including
 authentication/CSRF, paper entry/fill/exit, ledger reconciliation, MFA/recovery,
@@ -179,9 +191,14 @@ stricter configured limits, model-replay consistency, uncertainty abstention and
 rejection of non-finite forecasts before order submission. Hosted performance
 regressions cover atomic bulk rollback, isolated cached reads, bounded history
 round trips, timeframe/repair preservation and async request responsiveness during
-slow maintenance. The PostgreSQL CI contracts also exercise bulk writes/rollback.
-Latest local test evidence: `evidence/cloud-performance-tests-final.log` and
-`evidence/signal-validation-browser-result.json`.
+slow maintenance. Recovery tests execute an actual training/backtest subprocess,
+exercise captured versus future candle revisions and missing historical bars,
+check promotion races, expired-leader replacement, pause/mode changes, timeout,
+retry cooldown and secret-restricted child environments. Stale automatic paper
+models cannot submit or continue filling entries. The PostgreSQL CI contracts
+also exercise bulk writes/rollback and paper promotion/recovery fences.
+Latest local test evidence: `evidence/recovery-unit-tests.log`,
+`evidence/recovery-web-build.log` and `evidence/recovery-e2e.json`.
 
 The owner's actual local account also passed desktop/mobile browser checks with
 CoinDCX public-data BTC/INR analysis, no JavaScript errors and no real orders/fills.

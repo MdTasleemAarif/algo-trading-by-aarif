@@ -249,7 +249,7 @@ class TradingPlatform:
             raise TradingError("PAPER_EXECUTION_ONLY", "Live orders require the separate verified broker outbox")
         venue, instrument = request["venue"], request["instrument_id"]
         with self.store.transaction() as tx:
-            tx.prefetch(("configuration","accounts","positions","orders","fills","trades","quotes","costs","instruments","controls","market_sessions"))
+            tx.prefetch(("configuration","accounts","positions","orders","fills","trades","quotes","costs","instruments","controls","market_sessions","models"))
             from app.platform.execution_mode import mode_allowed
             if not mode_allowed(tx, live=False):
                 raise TradingError("PAPER_EXECUTION_ONLY")
@@ -260,6 +260,8 @@ class TradingPlatform:
                 if previous["fingerprint"] != fingerprint:
                     raise TradingError("REQUEST_ID_CONFLICT")
                 return tx.get("orders", previous["order_id"])
+            if not self._paper_model_current(tx, request):
+                return self._reject(tx, request, "PAPER_MODEL_OR_AUTOMATION_NOT_CURRENT", actor)
             self._risk_lock(tx)
             for scope in ("GLOBAL", venue):
                 control = tx.get("controls", scope)
@@ -326,6 +328,18 @@ class TradingPlatform:
             tx.put("decisions", order["id"], {"id": order["id"], "ts": now(), "venue": venue, "instrument_id": instrument, "decision": "PAPER_ORDER_APPROVED", "reason": "RISK_APPROVED", "planned_risk": order["planned_risk"], "mode": "PAPER"})
             tx.event(actor, "PAPER_ORDER_APPROVED", order)
             return order
+
+    @staticmethod
+    def _paper_model_current(tx, order):
+        model_id = order.get("model_version")
+        if model_id in {None, "none"}:
+            return True  # Explicit manual paper orders use the same deterministic risk checks.
+        model = tx.get("models", model_id, {})
+        config = tx.get("configuration", "automation", {})
+        return (model.get("status") == "PAPER_CHAMPION" and not model.get("live_eligible")
+                and model.get("venue") == order["venue"] and model.get("instrument_id") == order["instrument_id"]
+                and bool(config.get("enabled")) and any(i["venue"] == order["venue"] and i["instrument_id"] == order["instrument_id"]
+                    and i.get("timeframe", "15m") == model.get("timeframe") for i in config.get("watchlist", [])))
 
     def cancel_order(self, order_id: str, actor: str) -> dict:
         with self.store.transaction() as tx:
@@ -435,7 +449,7 @@ class TradingPlatform:
         key = f"{venue}:{instrument}"
         quote = {"venue": venue, "instrument_id": instrument, "bid": str(bid), "ask": str(ask), "available_quantity": str(volume), "ts": ts.isoformat(), "received_at": received.isoformat(), "event_id": record["event_id"], "source": source}
         with self.store.transaction() as tx:
-            tx.prefetch(("configuration","accounts","positions","orders","fills","trades","quotes","costs","instruments","controls","quote_events","market_sessions"))
+            tx.prefetch(("configuration","accounts","positions","orders","fills","trades","quotes","costs","instruments","controls","quote_events","market_sessions","models"))
             if tx.get("quote_events", f'{key}:{record["event_id"]}'):
                 return {"duplicate": True, "fills": 0}
             previous = tx.get("quotes", key)
@@ -477,6 +491,11 @@ class TradingPlatform:
             eligible = sorted(tx.all("orders"), key=lambda o: (o["side"] == "BUY", o["ts"]))
             for order in eligible:
                 if order["venue"] != venue or order["instrument_id"] != instrument or order["status"] not in {"ACKNOWLEDGED", "PARTIALLY_FILLED"}:
+                    continue
+                if order["side"] == "BUY" and not self._paper_model_current(tx, order):
+                    order.update(status="CANCELLED", reserved_cash="0", reason="PAPER_MODEL_OR_AUTOMATION_NOT_CURRENT")
+                    tx.put("orders", order["id"], order)
+                    tx.event("paper-execution", "STALE_PAPER_MODEL_ENTRY_CANCELLED", {"order_id":order["id"]})
                     continue
                 if order["side"] == "BUY" and order.get("expires_at") and aware(order["expires_at"]) < received:
                     order.update(status="EXPIRED", reserved_cash="0")

@@ -57,6 +57,13 @@ pending automatic entries and continues quoting open paper positions for protect
 exits. Keep the local backend running; local SQLite and paper records are not
 published to GitHub or merged into cloud trading records.
 
+On AWS, the backend continues independently of your laptop while the instance
+and database are available. Enabled PAPER watchlists automatically retrain and
+backtest a replacement when a model requires revalidation. Recovery has a bounded
+process timeout and a five-minute failure retry delay; progress appears under
+**Automatic PAPER model recovery**. It never approves real trading or relaxes
+signal/risk checks. Initial setup completion is separate from current worker state.
+
 ## Implemented software
 
 - Nine-tab authenticated Next.js dashboard, NestJS gateway and Python API; owner/viewer roles, CSRF, HttpOnly sessions, encrypted authenticator MFA and single-use recovery codes.

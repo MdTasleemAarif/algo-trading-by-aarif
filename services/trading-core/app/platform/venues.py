@@ -268,6 +268,8 @@ class AutomationWorker:
         self.async_loop = None
         from app.platform.leadership import ServiceLease
         self.leadership=ServiceLease(self.store,"AUTOMATION",ttl_seconds=90)
+        from app.platform.paper_recovery import PaperModelRecovery
+        self.paper_recovery = PaperModelRecovery(platform)
         self.task = None
 
     def _ensure_async_primitives(self) -> None:
@@ -350,7 +352,10 @@ class AutomationWorker:
                     continue
                 models = [m for m in await asyncio.to_thread(self.store.list,"models") if m["venue"] == venue and m["instrument_id"] == instrument and m["timeframe"] == timeframe and m["status"] == "PAPER_CHAMPION"]
                 if not models:
-                    outcomes.append({"venue": venue, "instrument": instrument, "decision": "NO_TRADE", "reason": "NO_PAPER_CHAMPION"})
+                    recovery = await self.paper_recovery.ensure(item) if self.platform.mode.value == "PAPER" else {}
+                    outcomes.append({"venue": venue, "instrument": instrument, "decision": "NO_TRADE",
+                                     "reason": "PAPER_MODEL_RECOVERY_" + recovery["state"] if recovery else "NO_PAPER_CHAMPION",
+                                     "recovery": recovery})
                     continue
                 model = models[-1]
                 rows = latest_rows
@@ -448,4 +453,5 @@ class AutomationWorker:
         self.stop_event.set()
         if self.task:
             await self.task
+        await self.paper_recovery.stop()
         self.leadership.release()
