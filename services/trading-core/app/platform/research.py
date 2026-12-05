@@ -45,8 +45,10 @@ def import_candles(store: Store, rows: list[dict], source: str, actor: str) -> d
         identities.add(key)
         parsed.append((key, item))
     with store.transaction() as tx:
-        if len(tx.all("candles")) + len(parsed) > 100000:
+        tx.prefetch(("candles","candle_resolutions","candle_revisions","models"))
+        if len(tx.all("candles")) + sum(tx.get("candles",key) is None for key,_ in parsed) > 100000:
             raise TradingError("LOCAL_RESEARCH_STORAGE_LIMIT", "Export/archive older datasets before ingesting more")
+        new_candles = []
         for key, item in parsed:
             previous = tx.get("candles", key)
             resolution = tx.get("candle_resolutions",key)
@@ -66,23 +68,32 @@ def import_candles(store: Store, rows: list[dict], source: str, actor: str) -> d
                                 tx.put("models",model["id"],model)
                 continue
             if not previous:
-                tx.put("candles", key, item)
+                new_candles.append((key,item))
+        tx.put_many("candles",new_candles)
         tx.event(actor, "CANDLES_IMPORTED", {"count": len(parsed), "source": source})
     return {"received": len(parsed), "source": source, "revision_policy": "first-observation-immutable"}
 
 
 def dataset(store: Store, venue: str, instrument: str, timeframe: str) -> list[dict]:
-    rows=[r for r in store.list("candles") if r["venue"]==venue and r["instrument_id"]==instrument and r["timeframe"]==timeframe]
-    resolutions={r["key"]:r for r in store.list("candle_resolutions")}
-    revisions=None
+    return datasets(store,venue,instrument).get(timeframe,[])
+
+
+def datasets(store: Store, venue: str, instrument: str) -> dict[str,list[dict]]:
+    """Read the instrument's corrected history for all timeframes consistently."""
+    with store.transaction(False) as tx:
+        tx.prefetch(("candles","candle_resolutions","candle_revisions"))
+        rows=[r for r in tx.all("candles") if r["venue"]==venue and r["instrument_id"]==instrument]
+        resolutions={r["key"]:r for r in tx.all("candle_resolutions")}
+        revisions=tx.all("candle_revisions")
     for i,row in enumerate(rows):
-        key=f'{venue}:{instrument}:{timeframe}:{row["ts"]}'
+        key=f'{venue}:{instrument}:{row["timeframe"]}:{row["ts"]}'
         if key in resolutions:
-            if revisions is None:revisions=store.list("candle_revisions")
             revision_key=resolutions[key]["revision_key"]
             selected=next((r for r in revisions if key+":"+r["ingested_at"]==revision_key),None)
             if selected:rows[i]=selected
-    return sorted(rows,key=lambda r:r["ts"])
+    result={}
+    for row in sorted(rows,key=lambda r:r["ts"]):result.setdefault(row["timeframe"],[]).append(row)
+    return result
 
 
 def samples(rows: list[dict], horizon: int = 5, cost_pct: float = 0.3) -> tuple[np.ndarray, np.ndarray, list[str], list[int]]:

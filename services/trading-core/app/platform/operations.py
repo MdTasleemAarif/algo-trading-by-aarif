@@ -1,4 +1,5 @@
 """Scheduled reports, encrypted offline snapshots and explicit alert delivery."""
+import asyncio
 from datetime import datetime, timezone
 import os
 from pathlib import Path
@@ -37,11 +38,11 @@ def encrypted_backup(store,destination):
 async def operations_once(platform, client=None):
     store=platform.store
     from app.platform.execution_learning import collect
-    collect(store)
+    await asyncio.to_thread(collect,store)
     from app.platform.reference import apply_due_actions
     from app.platform.asset_accounting import resolve_charges
-    apply_due_actions(platform)
-    resolve_charges(store)
+    await asyncio.to_thread(apply_due_actions,platform)
+    await asyncio.to_thread(resolve_charges,store)
     from app.platform.reference_feed import poll_reference
     await poll_reference(platform)
     current=datetime.now(timezone.utc)
@@ -50,7 +51,7 @@ async def operations_once(platform, client=None):
     with store.transaction() as tx:
         due=not tx.get("reports",report_key)
     if due:
-        row=report(platform,"daily")
+        row=await asyncio.to_thread(report,platform,"daily")
         with store.transaction() as tx:
             tx.put("reports",report_key,row)
     backup_dir=os.getenv("ENCRYPTED_BACKUP_DIRECTORY","")

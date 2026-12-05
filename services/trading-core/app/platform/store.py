@@ -41,21 +41,57 @@ class Transaction:
     def __init__(self, connection: Any, postgres: bool) -> None:
         self.connection = connection
         self.postgres = postgres
+        self._prefetched: dict[str, dict[str, Any]] = {}
+
+    def prefetch(self, collections) -> None:
+        """Read selected collections in one DB round trip within this transaction."""
+        names = tuple(dict.fromkeys(collections))
+        if not names:
+            return
+        rows = self.sql("SELECT collection,record_key,body FROM platform_records WHERE collection IN (" + ",".join("?" for _ in names) + ")",names).fetchall()
+        for name in names:
+            self._prefetched[name] = {}
+        for collection,key,body in rows:
+            self._prefetched[collection][key] = json.loads(body)
 
     def sql(self, query: str, args: tuple = ()):
         return self.connection.execute(query.replace("?", "%s") if self.postgres else query, args)
 
     def get(self, collection: str, key: str, default: Any = None) -> Any:
+        if collection in self._prefetched:
+            return copy.deepcopy(self._prefetched[collection].get(key,default))
         row = self.sql("SELECT body FROM platform_records WHERE collection=? AND record_key=?", (collection, key)).fetchone()
         return json.loads(row[0]) if row else copy.deepcopy(default)
 
     def put(self, collection: str, key: str, value: Any) -> None:
-        self.sql("INSERT INTO platform_records(collection,record_key,body) VALUES(?,?,?) ON CONFLICT(collection,record_key) DO UPDATE SET body=excluded.body", (collection, key, canonical(value)))
+        body = canonical(value)
+        self.sql("INSERT INTO platform_records(collection,record_key,body) VALUES(?,?,?) ON CONFLICT(collection,record_key) DO UPDATE SET body=excluded.body", (collection, key, body))
+        if collection in self._prefetched:
+            self._prefetched[collection][key] = json.loads(body)
+
+    def put_many(self, collection: str, records) -> None:
+        """Pipeline research upserts; the outer transaction retains atomicity."""
+        values = [(collection,key,canonical(value)) for key,value in records]
+        if not values:
+            return
+        query = "INSERT INTO platform_records(collection,record_key,body) VALUES(?,?,?) ON CONFLICT(collection,record_key) DO UPDATE SET body=excluded.body"
+        cursor = self.connection.cursor()
+        try:
+            cursor.executemany(query.replace("?","%s") if self.postgres else query,values)
+        finally:
+            cursor.close()
+        if collection in self._prefetched:
+            for _,key,body in values:
+                self._prefetched[collection][key] = json.loads(body)
 
     def delete(self, collection: str, key: str) -> None:
         self.sql("DELETE FROM platform_records WHERE collection=? AND record_key=?", (collection, key))
+        if collection in self._prefetched:
+            self._prefetched[collection].pop(key,None)
 
     def all(self, collection: str) -> list[dict]:
+        if collection in self._prefetched:
+            return [copy.deepcopy(value) for _,value in sorted(self._prefetched[collection].items())]
         return [json.loads(row[0]) for row in self.sql("SELECT body FROM platform_records WHERE collection=? ORDER BY record_key", (collection,)).fetchall()]
 
     def event(self, actor: str, action: str, payload: dict) -> dict:

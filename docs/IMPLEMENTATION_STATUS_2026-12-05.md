@@ -51,6 +51,12 @@ new behavior extends the active `app.platform` runtime and the existing store.
 - AI Decision shows each signal check's measured value and requirement, with a normal
   waiting state instead of treating a rejected opportunity as a backend error. It
   refreshes every 15 seconds while visible, without overlapping scheduled requests.
+- Hosted acceptance exposed request timeouts during synchronous remote database
+  work. Account/live/automation snapshots and multi-timeframe history now use
+  batched reads. Candle imports pipeline new rows within the original transaction;
+  cached reads reflect upserts/deletes and remain isolated from caller mutation.
+  Background maintenance, history import and paper execution hand off blocking
+  work so the API event loop can continue processing requests.
 
 The new technical analysis is **research evidence only**. It does not silently
 replace the features of existing trained models, vote a strategy into production,
@@ -155,7 +161,7 @@ configuration and approval are deferred until that venue is resumed.
 
 ## Validation and current limitations
 
-The latest Python run completed **232 tests: 231 passed and one external-environment
+The latest Python run completed **240 tests: 239 passed and one external-environment
 test skipped**, with no failures. The TypeScript check and production Next.js build
 passed. All **26 local stack/browser workflow checks passed**, including
 authentication/CSRF, paper entry/fill/exit, ledger reconciliation, MFA/recovery,
@@ -165,8 +171,11 @@ capital/loss limits, signal floors, pattern fixtures, finite outputs, no look-ah
 gap-preserving aggregation, clock-independent statement corrections and idempotent
 candle repairs. Signal follow-up tests also exercise exact threshold boundaries,
 stricter configured limits, model-replay consistency, uncertainty abstention and
-rejection of non-finite forecasts before order submission. Latest evidence:
-`evidence/signal-validation-tests-final.log` and
+rejection of non-finite forecasts before order submission. Hosted performance
+regressions cover atomic bulk rollback, isolated cached reads, bounded history
+round trips, timeframe/repair preservation and async request responsiveness during
+slow maintenance. The PostgreSQL CI contracts also exercise bulk writes/rollback.
+Latest local test evidence: `evidence/cloud-performance-tests-final.log` and
 `evidence/signal-validation-browser-result.json`.
 
 The owner's actual local account also passed desktop/mobile browser checks with

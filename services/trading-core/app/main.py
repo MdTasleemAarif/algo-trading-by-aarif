@@ -315,7 +315,10 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
 
     @app.get("/live/status")
     def live_status(user=Depends(owner)):
-        return {"mode":platform.mode.value,"accounts":storage.list("live_accounts"),"jobs":storage.list("live_jobs"),"positions":storage.list("live_positions"),"orders":storage.list("live_orders"),"fills":storage.list("live_fills"),"locks":storage.list("live_locks"),"supervisors":storage.list("deployment_capabilities"),"adjustments":storage.list("live_adjustments"),"risk":storage.list("live_risk_state"),"pnl_status":"PROVISIONAL_UNTIL_ACTUAL_CHARGES_RECONCILED"}
+        collections={"accounts":"live_accounts","jobs":"live_jobs","positions":"live_positions","orders":"live_orders","fills":"live_fills","locks":"live_locks","supervisors":"deployment_capabilities","adjustments":"live_adjustments","risk":"live_risk_state"}
+        with storage.transaction(False) as tx:
+            tx.prefetch(collections.values())
+            return {"mode":platform.mode.value,**{key:tx.all(collection) for key,collection in collections.items()},"pnl_status":"PROVISIONAL_UNTIL_ACTUAL_CHARGES_RECONCILED"}
 
     @app.get("/live/history")
     def live_history(venue: VenueName | None = None, from_date: str | None = None, to_date: str | None = None, limit: int = 100, offset: int = 0, user=Depends(owner)):
@@ -439,7 +442,9 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
 
     @app.get("/automation/status")
     def automation_status(user=Depends(owner)):
-        return {"configuration": storage.read("configuration", "automation", {"enabled": False, "watchlist": []}), "worker": storage.read("worker_status", "automation", {}), "setup": paper_setup.status(), "mode": platform.mode.value}
+        with storage.transaction(False) as tx:
+            tx.prefetch(("configuration","worker_status","paper_setup"))
+            return {"configuration":tx.get("configuration","automation",{"enabled":False,"watchlist":[]}),"worker":tx.get("worker_status","automation",{}),"setup":tx.get("paper_setup","latest",{}),"mode":platform.mode.value}
 
     @app.post("/automation/paper/setup", status_code=202)
     async def prepare_automatic_paper(body: PaperSetupRequest, user=Depends(owner)):

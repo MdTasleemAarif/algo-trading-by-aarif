@@ -531,6 +531,7 @@ class TradingPlatform:
 
     def snapshot(self) -> dict:
         with self.store.transaction(False) as tx:
+            tx.prefetch(("accounts","configuration","positions","orders","fills","trades","decisions","controls","costs","models","instruments","quotes","news","reconciliations"))
             accounts = [self._account(tx, v) for v in ("UPSTOX", "COINDCX")]
             positions = self._positions(tx)
             orders = tx.all("orders")

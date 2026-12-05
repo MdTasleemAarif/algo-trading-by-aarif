@@ -1,8 +1,10 @@
 from datetime import datetime, timezone
+import asyncio
 from decimal import Decimal
 import os
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -188,6 +190,23 @@ class PaperSetupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["outcomes"][0]["reason"],"INVALID_MODEL_OUTPUT")
         self.assertEqual(self.store.list("orders"),[])
         self.assertEqual(self.store.list("live_orders"),[])
+
+    async def test_slow_database_maintenance_does_not_block_async_request_processing(self):
+        started=threading.Event();release=threading.Event()
+        def delayed_maintenance(platform):
+            started.set()
+            if not release.wait(2):raise RuntimeError("Async request handling was blocked")
+        worker=AutomationWorker(self.platform,self.venues)
+        with patch("app.platform.reports.maintenance",side_effect=delayed_maintenance),patch("app.platform.operations.operations_once",new=AsyncMock()),patch("app.platform.news_pipeline.poll_news",new=AsyncMock()),patch("app.platform.training_jobs.schedule_training",new=AsyncMock()):
+            cycle=asyncio.create_task(worker.run_once())
+            try:
+                self.assertTrue(await asyncio.wait_for(asyncio.to_thread(started.wait,2),3))
+                # This coroutine must run before slow maintenance finishes.
+                release.set()
+                self.assertFalse((await cycle)["enabled"])
+            finally:
+                release.set()
+                if not cycle.done():await cycle
 
 
 if __name__ == "__main__":

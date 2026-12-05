@@ -124,7 +124,7 @@ class VenueService:
             rows = [{"venue": venue, "instrument_id": instrument, "timeframe": timeframe, "ts": c.ts.isoformat(), **{k: str(getattr(c, k)) for k in ("open", "high", "low", "close", "volume")}} for c in complete]
             if not rows:
                 raise TradingError("NO_CLOSED_CANDLES_RETURNED")
-            return import_candles(self.store, rows, "VENUE_BACKFILL", actor)
+            return await asyncio.to_thread(import_candles,self.store,rows,"VENUE_BACKFILL",actor)
         finally:
             await adapter.close()
 
@@ -209,7 +209,7 @@ class VenueService:
             await adapter.close()
 
     async def quote(self, venue: str, instrument: str) -> dict:
-        info = self.store.read("instruments", f"{venue}:{instrument}")
+        info = await asyncio.to_thread(self.store.read,"instruments",f"{venue}:{instrument}")
         if not info:
             raise TradingError("INSTRUMENT_NOT_ELIGIBLE")
         adapter = self.adapter(venue)
@@ -252,7 +252,7 @@ class VenueService:
                     raise TradingError("QUOTE_TIMESTAMP_REQUIRED")
                 ts = datetime.fromtimestamp(float(timestamp) / 1000, timezone.utc)
             record = {"venue": venue, "instrument_id": instrument, "bid": str(bid), "ask": str(ask), "available_quantity": str(quantity), "ts": ts.isoformat(), "event_id": hashlib.sha256(canonical(q).encode()).hexdigest()}
-            return self.platform.ingest_quote(record, "VENUE_SNAPSHOT")
+            return await asyncio.to_thread(self.platform.ingest_quote,record,"VENUE_SNAPSHOT")
         finally:
             await adapter.close()
 
@@ -291,11 +291,11 @@ class AutomationWorker:
         if hasattr(self.platform, "execution_mode"):
             self.platform.execution_mode.sync()
         try:
-            self.leadership.acquire()
+            await asyncio.to_thread(self.leadership.acquire)
         except TradingError:
             return {"enabled":False,"reason":"STANDBY_WORKER","outcomes":[]}
         from app.platform.reports import maintenance
-        maintenance(self.platform)
+        await asyncio.to_thread(maintenance,self.platform)
         from app.platform.operations import operations_once
         from app.platform.news_pipeline import poll_news
         from app.platform.training_jobs import schedule_training
@@ -305,12 +305,12 @@ class AutomationWorker:
             except Exception as exc:
                 with self.store.transaction() as tx:
                     tx.put("worker_status","auxiliary",{"healthy":False,"ts":now(),"error":getattr(exc,"code",type(exc).__name__)})
-        config = self.store.read("configuration", "automation", {"enabled": False, "watchlist": []})
+        config = await asyncio.to_thread(self.store.read,"configuration","automation",{"enabled":False,"watchlist":[]})
         outcomes = []
         watchlist = []
         if self.platform.mode.value == "PAPER":
-            exposed = [p for p in self.store.list("positions") if money(p["quantity"]) > 0]
-            exposed += [o for o in self.store.list("orders") if o["status"] in ACTIVE_ORDERS]
+            exposed = [p for p in await asyncio.to_thread(self.store.list,"positions") if money(p["quantity"]) > 0]
+            exposed += [o for o in await asyncio.to_thread(self.store.list,"orders") if o["status"] in ACTIVE_ORDERS]
             watchlist.extend({"venue":r["venue"],"instrument_id":r["instrument_id"],"timeframe":"15m"} for r in exposed)
         if config["enabled"]:
             watchlist.extend(config["watchlist"])
@@ -319,7 +319,7 @@ class AutomationWorker:
             unique.setdefault((item["venue"],item["instrument_id"]), item)
         watchlist = list(unique.values())
         for item in watchlist[:10]:
-            self.leadership.acquire()
+            await asyncio.to_thread(self.leadership.acquire)
             venue, instrument, timeframe = item["venue"], item["instrument_id"], item.get("timeframe", "15m")
             try:
                 if venue == "UPSTOX":
@@ -328,7 +328,7 @@ class AutomationWorker:
                 if not config["enabled"]:
                     outcomes.append({"venue":venue,"instrument":instrument,"decision":"MONITOR_ONLY","reason":"NEW_AUTOMATIC_ENTRIES_PAUSED"})
                     continue
-                latest_rows = dataset(self.store, venue, instrument, timeframe)
+                latest_rows = await asyncio.to_thread(dataset,self.store,venue,instrument,timeframe)
                 if not latest_rows or (datetime.now(timezone.utc) - aware(latest_rows[-1]["available_at"])).total_seconds() > TIMEFRAMES.get(timeframe, 900):
                     today = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
                     await self.venues.backfill(venue, instrument, timeframe, "automation", today, today)
@@ -342,12 +342,12 @@ class AutomationWorker:
                         raise TradingError("LIVE_PLANNER_UNAVAILABLE")
                     outcomes.append(await self.deployment.evaluate(venue,instrument,timeframe,"automation"))
                     continue
-                models = [m for m in self.store.list("models") if m["venue"] == venue and m["instrument_id"] == instrument and m["timeframe"] == timeframe and m["status"] == "PAPER_CHAMPION"]
+                models = [m for m in await asyncio.to_thread(self.store.list,"models") if m["venue"] == venue and m["instrument_id"] == instrument and m["timeframe"] == timeframe and m["status"] == "PAPER_CHAMPION"]
                 if not models:
                     outcomes.append({"venue": venue, "instrument": instrument, "decision": "NO_TRADE", "reason": "NO_PAPER_CHAMPION"})
                     continue
                 model = models[-1]
-                rows = dataset(self.store, venue, instrument, timeframe)
+                rows = await asyncio.to_thread(dataset,self.store,venue,instrument,timeframe)
                 window = rows[-40:]
                 if venue == "COINDCX" and any((aware(b["ts"])-aware(a["ts"])).total_seconds()!=TIMEFRAMES[timeframe] for a,b in zip(window,window[1:])):
                     outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":"MISSING_OR_DUPLICATE_CANDLES"})
@@ -367,7 +367,7 @@ class AutomationWorker:
                 if news["blocked"]:
                     outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE",**news})
                     continue
-                policy = self.store.read("configuration", "risk")
+                policy = await asyncio.to_thread(self.store.read,"configuration","risk")
                 from app.platform.signal_validation import validate_signal
                 signal = validate_signal(prediction,policy)
                 if "INVALID_MODEL_OUTPUT" in signal["blockers"]:
@@ -378,8 +378,8 @@ class AutomationWorker:
                 if self.platform.mode.value == "SHADOW":
                     outcomes.append({"venue": venue, "instrument": instrument, "decision": "SHADOW_ONLY", "prediction": prediction, "signal_validation":signal})
                     continue
-                quote = self.store.read("quotes", f"{venue}:{instrument}")
-                info = self.store.read("instruments", f"{venue}:{instrument}")
+                quote = await asyncio.to_thread(self.store.read,"quotes",f"{venue}:{instrument}")
+                info = await asyncio.to_thread(self.store.read,"instruments",f"{venue}:{instrument}")
                 if self.platform.mode.value != "PAPER":
                     outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":"PAPER_MODE_REQUIRED"})
                     continue
@@ -387,7 +387,7 @@ class AutomationWorker:
                 tick = money(info["tick_size"])
                 price = floor_step(money(quote["ask"]) * Decimal("1.001"), tick) + tick
                 from app.platform.execution_learning import advise
-                execution=advise(self.store,venue,instrument,quote,Decimal("1000")/price,price)
+                execution=await asyncio.to_thread(advise,self.store,venue,instrument,quote,Decimal("1000")/price,price)
                 if execution["reject"]:
                     outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":execution["reason"]})
                     continue
@@ -397,7 +397,7 @@ class AutomationWorker:
                 if not 0 < stop < price < target:
                     outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":"TICK_SIZE_TOO_LARGE_FOR_STOP"})
                     continue
-                result = self.platform.request_entry({"venue": venue, "instrument_id": instrument, "request_id": request_id, "limit_price": str(price), "quantity": execution["quantity"], "stop_price": str(stop), "target_price": str(target), "strategy_version": "validated-paper-model-thresholds-1", "model_version": model["id"]})
+                result = await asyncio.to_thread(self.platform.request_entry,{"venue": venue, "instrument_id": instrument, "request_id": request_id, "limit_price": str(price), "quantity": execution["quantity"], "stop_price": str(stop), "target_price": str(target), "strategy_version": "validated-paper-model-thresholds-1", "model_version": model["id"]})
                 result = {**result, "prediction":prediction, "signal_validation":signal}
                 outcomes.append(result)
             except Exception as exc:

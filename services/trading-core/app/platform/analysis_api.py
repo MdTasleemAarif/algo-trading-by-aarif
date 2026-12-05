@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 
 from app.platform.contracts import TradingError, aware
-from app.platform.research import TIMEFRAMES, dataset
+from app.platform.research import TIMEFRAMES, datasets
 from app.platform.technical_analysis import analyse
 
 
@@ -28,11 +28,12 @@ def resample(rows, source_seconds, target_seconds, timeframe):
 
 
 def report(store, venue, instrument, timeframe):
-    rows = dataset(store, venue, instrument, timeframe)
+    histories = datasets(store,venue,instrument)
+    rows = histories.get(timeframe,[])
     result = analyse(rows, timeframe)
     alignment=[]
     for target in ("1m","3m","5m","15m","30m","1h","4h","1d"):
-        history=rows if target==timeframe else dataset(store,venue,instrument,target)
+        history=histories.get(target,[])
         derived=False
         if not history and venue=="COINDCX" and TIMEFRAMES[target]>TIMEFRAMES[timeframe]:
             history=resample(rows,TIMEFRAMES[timeframe],TIMEFRAMES[target],target)

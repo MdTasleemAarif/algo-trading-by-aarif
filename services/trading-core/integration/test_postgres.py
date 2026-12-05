@@ -42,6 +42,23 @@ class PostgresContracts(unittest.TestCase):
             with self.store.transaction() as tx:tx.put("money","broken",{"cash":"1000"});raise ValueError("rollback")
         self.assertIsNone(self.store.read("money","broken"))
 
+    def test_batched_upserts_prefetch_and_rollback(self):
+        with self.store.transaction() as tx:
+            tx.prefetch(("bulk-fixture",))
+            tx.put_many("bulk-fixture",[(str(i),{"value":i}) for i in range(100)])
+            self.assertEqual(len(tx.all("bulk-fixture")),100)
+            tx.put("bulk-fixture","0",{"value":999})
+            tx.delete("bulk-fixture","1")
+            self.assertEqual(tx.get("bulk-fixture","0"),{"value":999})
+            self.assertIsNone(tx.get("bulk-fixture","1"))
+        self.assertEqual(len(self.store.list("bulk-fixture")),99)
+        with self.assertRaises(RuntimeError):
+            with self.store.transaction() as tx:
+                tx.put_many("bulk-fixture",[("0",{"value":-1}),("new",{"value":1})])
+                raise RuntimeError("rollback fixture")
+        self.assertEqual(self.store.read("bulk-fixture","0"),{"value":999})
+        self.assertIsNone(self.store.read("bulk-fixture","new"))
+
     def test_database_clock_fences_expired_leader(self):
         a=ServiceLease(self.store,"EXECUTION:UPSTOX","a");first=a.acquire()
         b=ServiceLease(Store(database_url=self.test_dsn),"EXECUTION:UPSTOX","b")
