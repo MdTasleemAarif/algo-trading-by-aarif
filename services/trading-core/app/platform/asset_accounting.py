@@ -74,9 +74,12 @@ def register_asset_charge(store,item,actor):
 
 
 def resolve_charges(store):
-    statements={r["fill_id"]:r for r in store.list("asset_charge_statements")}
+    with store.transaction(False) as tx:
+        tx.prefetch(("asset_charge_statements","live_fills"))
+        statements={r["fill_id"]:r for r in tx.all("asset_charge_statements")}
+        fills=tx.all("live_fills")
     valued=[];pending=[]
-    for fill in store.list("live_fills"):
+    for fill in fills:
         if store.read("charge_resolutions",fill["id"]):
             continue
         info=store.read("instruments",f'{fill["venue"]}:{fill["instrument_id"]}',{})

@@ -287,6 +287,11 @@ class AutomationWorker:
         async with self.run_lock:
             return await self._run_once()
 
+    def _configuration_and_exposure(self):
+        with self.store.transaction(False) as tx:
+            tx.prefetch(("configuration","positions","orders"))
+            return tx.get("configuration","automation",{"enabled":False,"watchlist":[]}),tx.all("positions"),tx.all("orders")
+
     async def _run_once(self) -> dict:
         if hasattr(self.platform, "execution_mode"):
             self.platform.execution_mode.sync()
@@ -305,12 +310,12 @@ class AutomationWorker:
             except Exception as exc:
                 with self.store.transaction() as tx:
                     tx.put("worker_status","auxiliary",{"healthy":False,"ts":now(),"error":getattr(exc,"code",type(exc).__name__)})
-        config = await asyncio.to_thread(self.store.read,"configuration","automation",{"enabled":False,"watchlist":[]})
+        config,positions,orders = await asyncio.to_thread(self._configuration_and_exposure)
         outcomes = []
         watchlist = []
         if self.platform.mode.value == "PAPER":
-            exposed = [p for p in await asyncio.to_thread(self.store.list,"positions") if money(p["quantity"]) > 0]
-            exposed += [o for o in await asyncio.to_thread(self.store.list,"orders") if o["status"] in ACTIVE_ORDERS]
+            exposed = [p for p in positions if money(p["quantity"]) > 0]
+            exposed += [o for o in orders if o["status"] in ACTIVE_ORDERS]
             watchlist.extend({"venue":r["venue"],"instrument_id":r["instrument_id"],"timeframe":"15m"} for r in exposed)
         if config["enabled"]:
             watchlist.extend(config["watchlist"])
@@ -332,6 +337,7 @@ class AutomationWorker:
                 if not latest_rows or (datetime.now(timezone.utc) - aware(latest_rows[-1]["available_at"])).total_seconds() > TIMEFRAMES.get(timeframe, 900):
                     today = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
                     await self.venues.backfill(venue, instrument, timeframe, "automation", today, today)
+                    latest_rows = await asyncio.to_thread(dataset,self.store,venue,instrument,timeframe)
                 if self.platform.mode.value == "PAPER" and venue == "UPSTOX":
                     session = self.store.read("market_sessions", datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(), {})
                     if not session or not aware(session["entry_start"]) <= datetime.now(timezone.utc) < aware(session["entry_end"]):
@@ -347,7 +353,7 @@ class AutomationWorker:
                     outcomes.append({"venue": venue, "instrument": instrument, "decision": "NO_TRADE", "reason": "NO_PAPER_CHAMPION"})
                     continue
                 model = models[-1]
-                rows = await asyncio.to_thread(dataset,self.store,venue,instrument,timeframe)
+                rows = latest_rows
                 window = rows[-40:]
                 if venue == "COINDCX" and any((aware(b["ts"])-aware(a["ts"])).total_seconds()!=TIMEFRAMES[timeframe] for a,b in zip(window,window[1:])):
                     outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":"MISSING_OR_DUPLICATE_CANDLES"})

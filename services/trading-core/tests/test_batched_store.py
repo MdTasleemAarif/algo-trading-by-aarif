@@ -84,3 +84,16 @@ class BatchedStoreTests(unittest.TestCase):
         self.assertEqual(history['15m'][0]['volume'],'20')
         self.assertEqual(history['1m'][0]['volume'],'10')
         self.assertEqual(dataset(self.store,'COINDCX','OTHERINR','15m'),[])
+
+    def test_quote_risk_checks_do_not_repeat_remote_collection_reads(self):
+        platform=TradingPlatform(self.store)
+        platform.add_instrument({'venue':'COINDCX','instrument_id':'TESTINR','symbol':'TEST','tick_size':'0.01','qty_step':'1','min_qty':'1','min_notional':'1'})
+        original=Transaction.sql;reads=[]
+        def observe(tx,query,args=()):
+            if query.startswith('SELECT'):reads.append(query)
+            return original(tx,query,args)
+        with patch.object(Transaction,'sql',observe):
+            result=platform.ingest_quote({'venue':'COINDCX','instrument_id':'TESTINR','bid':'99.98','ask':'100','available_quantity':'1000','event_id':'batch-fixture','ts':datetime.now(timezone.utc).isoformat()})
+        self.assertEqual(result['fills'],0)
+        self.assertLessEqual(len(reads),3)
+        self.assertEqual(platform.snapshot()['equity'],'2000')

@@ -57,6 +57,11 @@ new behavior extends the active `app.platform` runtime and the existing store.
   cached reads reflect upserts/deletes and remain isolated from caller mutation.
   Background maintenance, history import and paper execution hand off blocking
   work so the API event loop can continue processing requests.
+- The paper quote/entry transactions prefetch their risk inputs under the same
+  database writer lock and retain read-after-write accounting. Observation/charge
+  collection also uses batched snapshots. Worker configuration/exposure is read
+  together and an unchanged history snapshot is reused within its cycle. These
+  reduce quote-update delays without relaxing freshness or financial limits.
 
 The new technical analysis is **research evidence only**. It does not silently
 replace the features of existing trained models, vote a strategy into production,

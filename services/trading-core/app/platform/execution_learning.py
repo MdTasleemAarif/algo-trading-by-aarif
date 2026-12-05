@@ -24,9 +24,12 @@ def context(quote,quantity,side="BUY"):
 
 def collect(store):
     count=0
+    with store.transaction(False) as tx:
+        tx.prefetch(("live_orders","live_fills","orders","fills"))
+        observed={name:tx.all(name) for name in ("live_orders","live_fills","orders","fills")}
     for orders_name,fills_name,source in (("live_orders","live_fills","ACTUAL_BROKER"),("orders","fills","PAPER")):
-        fills=store.list(fills_name)
-        for order in store.list(orders_name):
+        fills=observed[fills_name]
+        for order in observed[orders_name]:
             ctx=order.get("execution_context")
             if not ctx or order.get("side")!="BUY" or (datetime.now(timezone.utc)-aware(order["ts"])).total_seconds()<10:
                 continue

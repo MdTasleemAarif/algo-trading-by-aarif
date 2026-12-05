@@ -249,6 +249,7 @@ class TradingPlatform:
             raise TradingError("PAPER_EXECUTION_ONLY", "Live orders require the separate verified broker outbox")
         venue, instrument = request["venue"], request["instrument_id"]
         with self.store.transaction() as tx:
+            tx.prefetch(("configuration","accounts","positions","orders","fills","trades","quotes","costs","instruments","controls","market_sessions"))
             from app.platform.execution_mode import mode_allowed
             if not mode_allowed(tx, live=False):
                 raise TradingError("PAPER_EXECUTION_ONLY")
@@ -434,6 +435,7 @@ class TradingPlatform:
         key = f"{venue}:{instrument}"
         quote = {"venue": venue, "instrument_id": instrument, "bid": str(bid), "ask": str(ask), "available_quantity": str(volume), "ts": ts.isoformat(), "received_at": received.isoformat(), "event_id": record["event_id"], "source": source}
         with self.store.transaction() as tx:
+            tx.prefetch(("configuration","accounts","positions","orders","fills","trades","quotes","costs","instruments","controls","quote_events","market_sessions"))
             if tx.get("quote_events", f'{key}:{record["event_id"]}'):
                 return {"duplicate": True, "fills": 0}
             previous = tx.get("quotes", key)
