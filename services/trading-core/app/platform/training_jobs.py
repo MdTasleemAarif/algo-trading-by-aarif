@@ -24,7 +24,7 @@ async def schedule_training(store):
     if os.getenv("AUTO_RETRAIN_ENABLED","false").lower() != "true":
         return {"enabled":False}
     config=store.read("configuration","automation",{"watchlist":[]})
-    for item in config["watchlist"][:10]:
+    for item in config["watchlist"][:20]:
         key=f'{item["venue"]}:{item["instrument_id"]}:{item.get("timeframe","15m")}'
         current=datetime.now(timezone.utc)
         with store.transaction() as tx:

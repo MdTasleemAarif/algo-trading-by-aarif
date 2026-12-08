@@ -150,3 +150,21 @@ class PostgresContracts(unittest.TestCase):
         with self.store.transaction(False) as tx:
             rows=tx.sql("SELECT relname,relrowsecurity FROM pg_class WHERE oid IN ('platform_records'::regclass,'market_events'::regclass)").fetchall()
         self.assertEqual(dict(rows),{"platform_records":True,"market_events":True})
+
+    def test_multi_market_history_headers_and_batched_audit_on_postgres(self):
+        from app.platform.research import import_candles
+        platform=TradingPlatform(self.store)
+        current=datetime.now(timezone.utc)-timedelta(days=1)
+        items=[{'venue':venue,'instrument_id':f'FIXTURE_{index}','timeframe':'15m'} for venue in ('COINDCX','UPSTOX') for index in range(10)]
+        rows=[{**item,'ts':(current+timedelta(minutes=15*bar)).isoformat(),'open':'100','high':'101','low':'99','close':'100','volume':'10'} for item in items for bar in range(3)]
+        import_candles(self.store,rows,'SYNTHETIC_REPLAY','fixture')
+        with self.store.transaction() as tx:
+            tx.put('models','active-fixture',{**items[0],'status':'PAPER_CHAMPION','approved_at':current.isoformat(),'ts':current.isoformat()})
+            tx.put('models','inactive-fixture',{**items[1],'status':'REVALIDATION_REQUIRED'})
+            selected=tx.recent_candles(items,2)
+            self.assertEqual(len(selected),40)
+            self.assertEqual(tx.model_headers()[0]['id'],'active-fixture')
+            self.assertEqual(len(tx.model_headers()),1)
+            tx.events('test',[('PAIR_CHECKED',{'instrument':item['instrument_id']}) for item in items])
+        self.assertTrue(self.store.integrity()['healthy'])
+        self.assertEqual(len(self.store.list('candle_generations')),20)

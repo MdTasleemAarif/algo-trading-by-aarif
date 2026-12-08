@@ -31,6 +31,8 @@ class VenueService:
         self.platform = platform
         self.store = platform.store
         self._last_calls: dict[str, float] = {}
+        self._rate_locks = {}
+        self._rate_loop = None
 
     def adapter(self, venue: str):
         if venue == "UPSTOX":
@@ -40,10 +42,15 @@ class VenueService:
         raise TradingError("INVALID_VENUE")
 
     async def throttle(self, venue: str) -> None:
-        delay = max(0, 0.35 - (time.monotonic() - self._last_calls.get(venue, 0)))
-        if delay:
-            await asyncio.sleep(delay)
-        self._last_calls[venue] = time.monotonic()
+        loop=asyncio.get_running_loop()
+        if self._rate_loop is not loop:
+            self._rate_loop=loop;self._rate_locks={};self._last_calls={}
+        lock=self._rate_locks.setdefault(venue,asyncio.Lock())
+        async with lock:
+            delay = max(0, 0.35 - (time.monotonic() - self._last_calls.get(venue, 0)))
+            if delay:
+                await asyncio.sleep(delay)
+            self._last_calls[venue] = time.monotonic()
 
     async def status(self, venue: str) -> dict:
         adapter = self.adapter(venue)
@@ -101,7 +108,7 @@ class VenueService:
         finally:
             await adapter.close()
 
-    async def backfill(self, venue: str, instrument: str, timeframe: str, actor: str, from_date: str | None = None, to_date: str | None = None) -> dict:
+    async def backfill(self, venue: str, instrument: str, timeframe: str, actor: str, from_date: str | None = None, to_date: str | None = None, limit: int = 1000) -> dict:
         info = self.store.read("instruments", f"{venue}:{instrument}")
         if not info:
             raise TradingError("INSTRUMENT_NOT_ELIGIBLE")
@@ -119,7 +126,7 @@ class VenueService:
                 pair = info.get("metadata", {}).get("pair")
                 if not pair:
                     raise TradingError("STREAM_PAIR_NOT_VERIFIED")
-                cs = await adapter.historical_candles(instrument, timeframe, pair=pair, limit=1000)
+                cs = await adapter.historical_candles(instrument, timeframe, pair=pair, limit=max(40,min(1000,limit)))
             complete = [c for c in cs if c.ts + timedelta(seconds=TIMEFRAMES[c.timeframe]) <= datetime.now(timezone.utc)]
             rows = [{"venue": venue, "instrument_id": instrument, "timeframe": timeframe, "ts": c.ts.isoformat(), **{k: str(getattr(c, k)) for k in ("open", "high", "low", "close", "volume")}} for c in complete]
             if not rows:
@@ -257,201 +264,5 @@ class VenueService:
             await adapter.close()
 
 
-class AutomationWorker:
-    """Bounded paper/shadow market polling and scheduled position supervision."""
-
-    def __init__(self, platform: TradingPlatform, venues: VenueService, deployment=None) -> None:
-        self.platform, self.venues, self.store = platform, venues, platform.store
-        self.deployment=deployment
-        self.run_lock = None
-        self.stop_event = None
-        self.async_loop = None
-        from app.platform.leadership import ServiceLease
-        self.leadership=ServiceLease(self.store,"AUTOMATION",ttl_seconds=90)
-        from app.platform.paper_recovery import PaperModelRecovery
-        self.paper_recovery = PaperModelRecovery(platform)
-        self.task = None
-
-    def _ensure_async_primitives(self) -> None:
-        loop = asyncio.get_running_loop()
-        if self.async_loop is loop:
-            return
-        if self.task and not self.task.done():
-            raise TradingError("AUTOMATION_EVENT_LOOP_CHANGED")
-        self.async_loop = loop
-        self.run_lock = asyncio.Lock()
-        self.stop_event = asyncio.Event()
-
-    async def run_once(self) -> dict:
-        self._ensure_async_primitives()
-        if self.run_lock.locked():
-            return {"enabled":False,"reason":"WORKER_ALREADY_RUNNING","outcomes":[]}
-        async with self.run_lock:
-            return await self._run_once()
-
-    def _configuration_and_exposure(self):
-        with self.store.transaction(False) as tx:
-            tx.prefetch(("configuration","positions","orders"))
-            return tx.get("configuration","automation",{"enabled":False,"watchlist":[]}),tx.all("positions"),tx.all("orders")
-
-    async def _run_once(self) -> dict:
-        if hasattr(self.platform, "execution_mode"):
-            self.platform.execution_mode.sync()
-        try:
-            await asyncio.to_thread(self.leadership.acquire)
-        except TradingError:
-            return {"enabled":False,"reason":"STANDBY_WORKER","outcomes":[]}
-        from app.platform.reports import maintenance
-        await asyncio.to_thread(maintenance,self.platform)
-        from app.platform.operations import operations_once
-        from app.platform.news_pipeline import poll_news
-        from app.platform.training_jobs import schedule_training
-        for operation in (operations_once(self.platform),poll_news(self.store),schedule_training(self.store)):
-            try:
-                await operation
-            except Exception as exc:
-                with self.store.transaction() as tx:
-                    tx.put("worker_status","auxiliary",{"healthy":False,"ts":now(),"error":getattr(exc,"code",type(exc).__name__)})
-        config,positions,orders = await asyncio.to_thread(self._configuration_and_exposure)
-        outcomes = []
-        watchlist = []
-        if self.platform.mode.value == "PAPER":
-            exposed = [p for p in positions if money(p["quantity"]) > 0]
-            exposed += [o for o in orders if o["status"] in ACTIVE_ORDERS]
-            watchlist.extend({"venue":r["venue"],"instrument_id":r["instrument_id"],"timeframe":"15m"} for r in exposed)
-        if config["enabled"]:
-            watchlist.extend(config["watchlist"])
-        unique = {}
-        for item in watchlist:
-            unique.setdefault((item["venue"],item["instrument_id"]), item)
-        watchlist = list(unique.values())
-        for item in watchlist[:10]:
-            await asyncio.to_thread(self.leadership.acquire)
-            venue, instrument, timeframe = item["venue"], item["instrument_id"], item.get("timeframe", "15m")
-            try:
-                if venue == "UPSTOX":
-                    await self.venues.calendar()
-                await self.venues.quote(venue, instrument)
-                if not config["enabled"]:
-                    outcomes.append({"venue":venue,"instrument":instrument,"decision":"MONITOR_ONLY","reason":"NEW_AUTOMATIC_ENTRIES_PAUSED"})
-                    continue
-                latest_rows = await asyncio.to_thread(dataset,self.store,venue,instrument,timeframe)
-                if not latest_rows or (datetime.now(timezone.utc) - aware(latest_rows[-1]["available_at"])).total_seconds() > TIMEFRAMES.get(timeframe, 900):
-                    today = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
-                    await self.venues.backfill(venue, instrument, timeframe, "automation", today, today)
-                    latest_rows = await asyncio.to_thread(dataset,self.store,venue,instrument,timeframe)
-                if self.platform.mode.value == "PAPER" and venue == "UPSTOX":
-                    session = self.store.read("market_sessions", datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(), {})
-                    if not session or not aware(session["entry_start"]) <= datetime.now(timezone.utc) < aware(session["entry_end"]):
-                        outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":"MARKET_CLOSED_OR_ENTRY_WINDOW_CLOSED"})
-                        continue
-                if self.platform.mode.value in {"LIVE","LIVE_CANARY"}:
-                    if self.deployment is None:
-                        raise TradingError("LIVE_PLANNER_UNAVAILABLE")
-                    outcomes.append(await self.deployment.evaluate(venue,instrument,timeframe,"automation"))
-                    continue
-                models = [m for m in await asyncio.to_thread(self.store.list,"models") if m["venue"] == venue and m["instrument_id"] == instrument and m["timeframe"] == timeframe and m["status"] == "PAPER_CHAMPION"]
-                if not models:
-                    recovery = await self.paper_recovery.ensure(item) if self.platform.mode.value == "PAPER" else {}
-                    outcomes.append({"venue": venue, "instrument": instrument, "decision": "NO_TRADE",
-                                     "reason": "PAPER_MODEL_RECOVERY_" + recovery["state"] if recovery else "NO_PAPER_CHAMPION",
-                                     "recovery": recovery})
-                    continue
-                model = models[-1]
-                rows = latest_rows
-                window = rows[-40:]
-                if venue == "COINDCX" and any((aware(b["ts"])-aware(a["ts"])).total_seconds()!=TIMEFRAMES[timeframe] for a,b in zip(window,window[1:])):
-                    outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":"MISSING_OR_DUPLICATE_CANDLES"})
-                    continue
-                if not rows or (datetime.now(timezone.utc) - aware(rows[-1]["available_at"])).total_seconds() > TIMEFRAMES[timeframe] * 2:
-                    outcomes.append({"venue": venue, "instrument": instrument, "decision": "NO_TRADE", "reason": "STALE_FEATURES"})
-                    continue
-                request_id = f'{model["id"]}:{rows[-1]["ts"]}'
-                if self.store.read("requests", request_id):
-                    outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":"BAR_ALREADY_EVALUATED"})
-                    continue
-                prediction = model_predict(model, rows)
-                from app.platform.news_pipeline import news_guard
-                news=news_guard(self.store,instrument)
-                with self.store.transaction() as tx:
-                    tx.put("drift",f'{venue}:{instrument}:{model["id"]}',{"venue":venue,"instrument_id":instrument,"model_id":model["id"],"ts":now(),"ood":prediction["ood"],"max_standard_deviations":prediction["drift_max_standard_deviations"],"news_guard":news})
-                if news["blocked"]:
-                    outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE",**news})
-                    continue
-                policy = await asyncio.to_thread(self.store.read,"configuration","risk")
-                from app.platform.signal_validation import validate_signal
-                signal = validate_signal(prediction,policy)
-                if "INVALID_MODEL_OUTPUT" in signal["blockers"]:
-                    raise TradingError("INVALID_MODEL_OUTPUT")
-                if not signal["eligible"]:
-                    outcomes.append({"venue": venue, "instrument": instrument, "decision": "NO_TRADE", "reason": "NO_VALIDATED_EDGE", "prediction": prediction, "signal_validation":signal})
-                    continue
-                if self.platform.mode.value == "SHADOW":
-                    outcomes.append({"venue": venue, "instrument": instrument, "decision": "SHADOW_ONLY", "prediction": prediction, "signal_validation":signal})
-                    continue
-                quote = await asyncio.to_thread(self.store.read,"quotes",f"{venue}:{instrument}")
-                info = await asyncio.to_thread(self.store.read,"instruments",f"{venue}:{instrument}")
-                if self.platform.mode.value != "PAPER":
-                    outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":"PAPER_MODE_REQUIRED"})
-                    continue
-                from app.platform.contracts import floor_step
-                tick = money(info["tick_size"])
-                price = floor_step(money(quote["ask"]) * Decimal("1.001"), tick) + tick
-                from app.platform.execution_learning import advise
-                execution=await asyncio.to_thread(advise,self.store,venue,instrument,quote,Decimal("1000")/price,price)
-                if execution["reject"]:
-                    outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":execution["reason"]})
-                    continue
-                price=money(execution["limit_price"])
-                stop = floor_step(price * Decimal("0.995"), tick)
-                target = floor_step(price * Decimal("1.01"), tick)
-                if not 0 < stop < price < target:
-                    outcomes.append({"venue":venue,"instrument":instrument,"decision":"NO_TRADE","reason":"TICK_SIZE_TOO_LARGE_FOR_STOP"})
-                    continue
-                result = await asyncio.to_thread(self.platform.request_entry,{"venue": venue, "instrument_id": instrument, "request_id": request_id, "limit_price": str(price), "quantity": execution["quantity"], "stop_price": str(stop), "target_price": str(target), "strategy_version": "validated-paper-model-thresholds-1", "model_version": model["id"]})
-                result = {**result, "prediction":prediction, "signal_validation":signal}
-                outcomes.append(result)
-            except Exception as exc:
-                # Preserve the other venue's processing, with no secret-bearing URL/error text.
-                outcomes.append({"venue": venue, "instrument": instrument, "decision": "NO_TRADE", "reason": getattr(exc, "code", type(exc).__name__)})
-        for item, outcome in zip(watchlist[:10],outcomes):
-            outcome.setdefault("venue",item["venue"])
-            outcome.setdefault("instrument",item["instrument_id"])
-            outcome.setdefault("timeframe",item.get("timeframe","15m"))
-        report = {"enabled": config["enabled"], "ts": now(), "outcomes": outcomes}
-        with self.store.transaction() as tx:
-            tx.put("worker_status", "automation", report)
-            for outcome in outcomes:
-                prediction=outcome.get("prediction",{})
-                cutoff=prediction.get("data_cutoff") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")
-                identity={"mode":self.platform.mode.value,"venue":outcome.get("venue"),"instrument":outcome.get("instrument") or outcome.get("instrument_id"),"cutoff":cutoff,"model":prediction.get("model_id"),"decision":outcome.get("decision") or outcome.get("status"),"reason":outcome.get("reason")}
-                key="automatic:"+hashlib.sha256(canonical(identity).encode()).hexdigest()
-                if not tx.get("decisions",key):
-                    record={**outcome,"id":key,"source_record_id":outcome.get("id"),"ts":now(),"mode":self.platform.mode.value,"instrument_id":identity["instrument"],"decision":identity["decision"] or "NO_TRADE","analysis_cutoff":cutoff}
-                    tx.put("decisions",key,record)
-                    tx.event("automation","AUTOMATIC_DECISION_RECORDED",{"id":key,"venue":identity["venue"],"instrument_id":identity["instrument"],"decision":record["decision"],"reason":identity["reason"]})
-        return report
-
-    async def start(self) -> None:
-        self._ensure_async_primitives()
-        async def loop():
-            while not self.stop_event.is_set():
-                try:
-                    await self.run_once()
-                except Exception as exc:
-                    with self.store.transaction() as tx:
-                        tx.put("worker_status","automation",{"ts":now(),"healthy":False,"error":getattr(exc,"code",type(exc).__name__)})
-                try:
-                    await asyncio.wait_for(self.stop_event.wait(), timeout=10)
-                except asyncio.TimeoutError:
-                    continue
-        self.task = asyncio.create_task(loop())
-
-    async def stop(self) -> None:
-        if self.stop_event is None:
-            return
-        self.stop_event.set()
-        if self.task:
-            await self.task
-        await self.paper_recovery.stop()
-        self.leadership.release()
+# Preserve the public import used by the API and existing integrations.
+from app.platform.automation import AutomationWorker

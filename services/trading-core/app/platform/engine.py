@@ -244,7 +244,7 @@ class TradingPlatform:
         tx.event(actor, "ENTRY_REJECTED", value)
         return value
 
-    def request_entry(self, request: dict, actor: str = "strategy") -> dict:
+    def request_entry(self, request: dict, actor: str = "strategy", guard=None) -> dict:
         if self.mode not in {Mode.PAPER, Mode.REPLAY}:
             raise TradingError("PAPER_EXECUTION_ONLY", "Live orders require the separate verified broker outbox")
         venue, instrument = request["venue"], request["instrument_id"]
@@ -262,6 +262,8 @@ class TradingPlatform:
                 return tx.get("orders", previous["order_id"])
             if not self._paper_model_current(tx, request):
                 return self._reject(tx, request, "PAPER_MODEL_OR_AUTOMATION_NOT_CURRENT", actor)
+            if guard is not None:
+                guard(tx)
             self._risk_lock(tx)
             for scope in ("GLOBAL", venue):
                 control = tx.get("controls", scope)
@@ -292,7 +294,9 @@ class TradingPlatform:
             active_keys = {(p["venue"], p["instrument_id"]) for p in existing} | {(o["venue"], o["instrument_id"]) for o in pending}
             if (venue, instrument) in active_keys:
                 return self._reject(tx, request, "NO_AVERAGING_OR_DUPLICATE_ENTRY", actor)
-            if len(active_keys) >= policy["max_positions_total"] or sum(1 for v, _ in active_keys if v == venue) >= policy["max_positions_venue"]:
+            from app.platform.portfolio import paper_limits
+            limits=paper_limits(tx,policy)
+            if len(active_keys) >= limits["max_positions_total"] or sum(1 for v, _ in active_keys if v == venue) >= limits["max_positions_venue"]:
                 return self._reject(tx, request, "MAX_POSITIONS", actor)
             account = self._account(tx, venue)
             if account["stale_inventory_mark"]:
@@ -310,7 +314,25 @@ class TradingPlatform:
             slip = money(policy["slippage_bps"]) / 10000
             budget = min(money(account["equity"]), money(account["initial_capital"])) * money(policy["risk_per_trade_pct"]) / HUNDRED
             pending_risk = sum((money(o.get("planned_risk", "0")) for o in pending if o["venue"] == venue), ZERO)
-            budget = max(ZERO, budget - pending_risk - fixed * 2)
+            if tx.get("configuration","paper_portfolio",{}).get("enabled"):
+                # Correlated assets share one stop-risk budget; no diversification credit.
+                def committed_risk(selected):
+                    total=ZERO
+                    for pos in existing:
+                        if selected is not None and pos["venue"]!=selected:continue
+                        schedule=pos["cost_schedule"]
+                        entry,stop,qty=money(pos["average_entry"]),money(pos["stop_price"]),money(pos["quantity"])
+                        total+=qty*(max(ZERO,entry-stop)+stop*(money(schedule["fee_bps"])/10000+slip))+money(pos["entry_fees_remaining"])+money(schedule["fixed_fee"])
+                    for order in pending:
+                        if selected is not None and order["venue"]!=selected:continue
+                        remaining=money(order["quantity"])-money(order.get("filled_quantity","0"))
+                        total+=money(order.get("planned_risk","0"))*remaining/money(order["quantity"])
+                    return total
+                venue_cap=money(account["initial_capital"])*money(limits["maximum_open_risk_pct"])/HUNDRED
+                global_cap=sum((money(a["initial_capital"]) for a in tx.all("accounts")),ZERO)*money(limits["maximum_open_risk_pct"])/HUNDRED
+                budget=max(ZERO,min(budget,venue_cap-committed_risk(venue),global_cap-committed_risk(None))-fixed*2)
+            else:
+                budget = max(ZERO, budget - pending_risk - fixed * 2)
             unit_risk = price - stop + (price + stop) * rate + stop * slip
             reserve_cash = money(account["initial_capital"]) * money(policy.get("minimum_cash_reserve_pct","50")) / HUNDRED
             cap = min(max(ZERO, money(account["available_cash"])-reserve_cash), money(account["initial_capital"]) * money(policy["max_allocation_pct"]) / HUNDRED)

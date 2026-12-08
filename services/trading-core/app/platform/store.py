@@ -94,6 +94,25 @@ class Transaction:
             return [copy.deepcopy(value) for _,value in sorted(self._prefetched[collection].items())]
         return [json.loads(row[0]) for row in self.sql("SELECT body FROM platform_records WHERE collection=? ORDER BY record_key", (collection,)).fetchall()]
 
+    def keys(self, collection: str) -> list[str]:
+        if collection in self._prefetched:return sorted(self._prefetched[collection])
+        return [row[0] for row in self.sql("SELECT record_key FROM platform_records WHERE collection=? ORDER BY record_key",(collection,)).fetchall()]
+
+    def model_headers(self, status="PAPER_CHAMPION"):
+        fields=("venue","instrument_id","timeframe","status","approved_at","ts")
+        expression=lambda field: f"body::jsonb->>'{field}'" if self.postgres else f"json_extract(body,'$.{field}')"
+        columns=",".join(expression(field) for field in fields)
+        rows=self.sql(f"SELECT record_key,{columns} FROM platform_records WHERE collection=? AND {expression('status')}=?",("models",status)).fetchall()
+        return [{"id":row[0],**dict(zip(fields,row[1:]))} for row in rows]
+
+    def recent_candles(self, items, limit=60):
+        queries=[];args=[]
+        for index,item in enumerate(items):
+            prefix=f'{item["venue"]}:{item["instrument_id"]}:{item.get("timeframe","15m")}:'
+            queries.append(f"SELECT body FROM (SELECT body FROM platform_records WHERE collection=? AND record_key>=? AND record_key<? ORDER BY record_key DESC LIMIT ?) AS bars_{index}")
+            args.extend(("candles",prefix,prefix+"~",limit))
+        return [json.loads(row[0]) for row in self.sql(" UNION ALL ".join(queries),tuple(args)).fetchall()] if queries else []
+
     def event(self, actor: str, action: str, payload: dict) -> dict:
         head = self.get("meta", "audit", {"seq": 0, "hash": "0" * 64})
         record = {"seq": head["seq"] + 1, "ts": now(), "actor": actor, "action": action, "payload": payload, "previous_hash": head["hash"]}
@@ -101,6 +120,21 @@ class Transaction:
         self.put("audit", f"{record['seq']:016d}", record)
         self.put("meta", "audit", {"seq": record["seq"], "hash": record["hash"]})
         return record
+
+    def events(self, actor: str, entries) -> list[dict]:
+        """Append a contiguous audit chain in one pipelined transaction."""
+        entries=list(entries)
+        if not entries:return []
+        head=self.get("meta","audit",{"seq":0,"hash":"0"*64})
+        records=[]
+        for action,payload in entries:
+            record={"seq":head["seq"]+1,"ts":now(),"actor":actor,"action":action,"payload":payload,"previous_hash":head["hash"]}
+            record["hash"]=hashlib.sha256(canonical(record).encode()).hexdigest()
+            records.append(record)
+            head={"seq":record["seq"],"hash":record["hash"]}
+        self.put_many("audit",[(f'{r["seq"]:016d}',r) for r in records])
+        self.put("meta","audit",head)
+        return records
 
 
 class Store:

@@ -41,14 +41,20 @@ def model_uses_candle(model: dict, row: dict) -> bool:
         return True  # Unknown provenance must fail closed.
 
 
-def invalidate_models(tx, row, key, reason):
-    for model in tx.all("models"):
+def invalidate_models(tx, row, key, reason, models=None):
+    for model in tx.all("models") if models is None else models:
         if (model["venue"], model["instrument_id"], model["timeframe"]) != (row["venue"], row["instrument_id"], row["timeframe"]):
             continue
-        if model_uses_candle(model, row):
+        if model.get("status")!="REVALIDATION_REQUIRED" and model_uses_candle(model, row):
             model.update(previous_status=model.get("status"), status="REVALIDATION_REQUIRED", live_eligible=False,
                          data_revision_at=now(), data_revision_key=key, revalidation_reason=reason)
             tx.put("models", model["id"], model)
+
+
+def touch_candle_generation(tx, venue, instrument, timeframe):
+    key=f"{venue}:{instrument}:{timeframe}"
+    previous=tx.get("candle_generations",key,{"version":0})
+    tx.put("candle_generations",key,{"key":key,"version":previous["version"]+1,"updated_at":now()})
 
 
 def import_candles(store: Store, rows: list[dict], source: str, actor: str) -> dict:
@@ -74,7 +80,11 @@ def import_candles(store: Store, rows: list[dict], source: str, actor: str) -> d
         identities.add(key)
         parsed.append((key, item))
     with store.transaction() as tx:
-        tx.prefetch(("candles","candle_resolutions","candle_revisions","models"))
+        tx.prefetch(("candles","candle_resolutions","candle_revisions","models","candle_generations"))
+        model_groups={}
+        for model in tx.all("models"):
+            model_groups.setdefault((model["venue"],model["instrument_id"],model["timeframe"]),[]).append(model)
+        changed_datasets=set()
         if len(tx.all("candles")) + sum(tx.get("candles",key) is None for key,_ in parsed) > 100000:
             raise TradingError("LOCAL_RESEARCH_STORAGE_LIMIT", "Export/archive older datasets before ingesting more")
         new_candles = []
@@ -91,12 +101,15 @@ def import_candles(store: Store, rows: list[dict], source: str, actor: str) -> d
                 if source=="VENUE_BACKFILL":
                     tx.put("candle_resolutions",key,{"key":key,"revision_key":f"{key}:{item['ingested_at']}","resolved_at":now(),"source":"VERIFIED_VENUE_REPAIR"})
                     if changed:
-                        invalidate_models(tx, item, key, "CAPTURED_CANDLE_REVISED")
+                        invalidate_models(tx, item, key, "CAPTURED_CANDLE_REVISED",model_groups.get((item["venue"],item["instrument_id"],item["timeframe"]),[]))
+                    changed_datasets.add((item["venue"],item["instrument_id"],item["timeframe"]))
                 continue
             if not previous:
                 new_candles.append((key,item))
-                invalidate_models(tx, item, key, "CAPTURED_HISTORY_GAP_FILLED")
+                invalidate_models(tx, item, key, "CAPTURED_HISTORY_GAP_FILLED",model_groups.get((item["venue"],item["instrument_id"],item["timeframe"]),[]))
+                changed_datasets.add((item["venue"],item["instrument_id"],item["timeframe"]))
         tx.put_many("candles",new_candles)
+        for venue,instrument,timeframe in changed_datasets:touch_candle_generation(tx,venue,instrument,timeframe)
         tx.event(actor, "CANDLES_IMPORTED", {"count": len(parsed), "source": source})
     return {"received": len(parsed), "source": source, "revision_policy": "first-observation-immutable"}
 

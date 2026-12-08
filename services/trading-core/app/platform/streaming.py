@@ -127,7 +127,10 @@ class TickPipeline:
                                 candle={k:v for k,v in bar.items() if k not in {"id","complete","last_event_at"}}
                                 candle.update(available_at=(aware(bar["ts"])+timedelta(seconds=seconds)).isoformat(),source=event.get("data_source","VENUE_STREAM"),ingested_at=now())
                                 candle_key=f'{venue}:{instrument}:{timeframe}:{bar["ts"]}'
-                                if not tx.get("candles",candle_key):tx.put("candles",candle_key,candle)
+                                if not tx.get("candles",candle_key):
+                                    tx.put("candles",candle_key,candle)
+                                    from app.platform.research import touch_candle_generation
+                                    touch_candle_generation(tx,venue,instrument,timeframe)
                                 completed+=1
                             else:
                                 tx.put("stream_partial_candles",bar_id+":"+bar["ts"],bar)

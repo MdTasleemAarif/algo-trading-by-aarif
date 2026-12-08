@@ -120,11 +120,11 @@ async def poll_news(store, client=None):
     return result
 
 
-def news_guard(store,instrument):
+def news_guard(store,instrument,records=None):
     """Unvalidated text can only cause abstention, never authorise exposure."""
     current=datetime.now(timezone.utc)
-    articles={n["id"]:n for n in store.list("news") if (current-aware(n["first_seen_at"])).total_seconds()<=21600}
-    for extraction in store.list("news_extractions"):
+    articles={n["id"]:n for n in (store.list("news") if records is None else records["news"]) if (current-aware(n["first_seen_at"])).total_seconds()<=21600}
+    for extraction in (store.list("news_extractions") if records is None else records["news_extractions"]):
         article=articles.get(extraction.get("news_id"))
         data=extraction.get("extraction",{})
         if not article or extraction.get("status")!="COMPLETE":

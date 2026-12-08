@@ -117,12 +117,12 @@ class NewsRequest(Strict):
 
 class AutomationRequest(Strict):
     enabled: bool
-    watchlist: list[dict] = Field(default_factory=list, max_length=10)
+    watchlist: list[dict] = Field(default_factory=list, max_length=20)
 
 
 class PaperSetupRequest(Strict):
     venues: list[VenueName] = Field(default_factory=lambda: ["COINDCX"], min_length=1, max_length=2)
-    limit_per_venue: int = Field(default=1, ge=1, le=2)
+    limit_per_venue: int = Field(default=1, ge=1, le=10)
 
 
 class ModeRequest(Strict):
@@ -452,7 +452,8 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
     def automation_status(user=Depends(owner)):
         with storage.transaction(False) as tx:
             tx.prefetch(("configuration","worker_status","paper_setup","paper_recovery"))
-            return {"configuration":tx.get("configuration","automation",{"enabled":False,"watchlist":[]}),"worker":tx.get("worker_status","automation",{}),"setup":tx.get("paper_setup","latest",{}),"recovery":tx.all("paper_recovery"),"mode":platform.mode.value}
+            from app.platform.portfolio import paper_limits
+            return {"configuration":tx.get("configuration","automation",{"enabled":False,"watchlist":[]}),"worker":tx.get("worker_status","automation",{}),"setup":tx.get("paper_setup","latest",{}),"recovery":tx.all("paper_recovery"),"mode":platform.mode.value,"paper_portfolio":paper_limits(tx,tx.get("configuration","risk")),"watchlist_limits":{"per_venue":10,"total":20},"protection":tx.get("worker_status","paper_protection",{})}
 
     @app.post("/automation/paper/setup", status_code=202)
     async def prepare_automatic_paper(body: PaperSetupRequest, user=Depends(owner)):
@@ -462,6 +463,8 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
     def automation(body: AutomationRequest, user=Depends(owner)):
         if platform.mode not in {Mode.PAPER, Mode.SHADOW, Mode.LIVE, Mode.LIVE_CANARY}:
             raise TradingError("PAPER_OR_SHADOW_REQUIRED")
+        from app.platform.portfolio import validate_watchlist
+        validate_watchlist(body.watchlist)
         for item in body.watchlist:
             if set(item) - {"venue", "instrument_id", "timeframe"} or item.get("venue") not in {"UPSTOX", "COINDCX"} or not storage.read("instruments", f'{item["venue"]}:{item.get("instrument_id", "")}'):
                 raise TradingError("INVALID_WATCHLIST")

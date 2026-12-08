@@ -66,6 +66,12 @@ signal/risk checks. Initial setup completion is separate from current worker sta
 
 ## Implemented software
 
+Multi-market PAPER setup supports up to 10 instruments per market (20 total),
+ranked qualifying signals and a separate open-position monitoring task. A PAPER
+portfolio profile permits up to two positions total within the existing capital,
+reserve and loss constraints. See [multi-market PAPER operation](docs/MULTI_MARKET_PAPER.md)
+for selection, resource limits and the separate live-readiness requirements.
+
 - Nine-tab authenticated Next.js dashboard, NestJS gateway and Python API; owner/viewer roles, CSRF, HttpOnly sessions, encrypted authenticator MFA and single-use recovery codes.
 - Durable SQLite/PostgreSQL accounting, partial fills, reservations, stops, targets, controlled exits, risk limits, audit chain, reconciliation, reports and CSV exports.
 - Linear research models and a three-member neural ensemble with chronological training, calibration, purged holdout, model checksums, disagreement abstention and cost-aware backtests. Explainable candle-shape inputs include body/wicks, doji, hammer, shooting-star, engulfing and inside-bar flags; they are tested features, not assumed edges.

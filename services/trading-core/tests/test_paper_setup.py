@@ -23,10 +23,13 @@ from app.platform.venues import AutomationWorker, VenueService
 
 class FakeAdapter:
     async def list_instruments(self):
-        return [Instrument(venue=Venue.COINDCX, instrument_id=name, symbol=name, quote_asset="INR", qty_step=Decimal("1"), min_qty=Decimal("1"), metadata={"pair":name,"min_notional":"1","base_currency_precision":2}) for name in ("TESTINR", "OTHERINR")]
+        return [Instrument(venue=Venue.COINDCX, instrument_id=name, symbol=name, base_asset=asset, quote_asset="INR", qty_step=Decimal("1"), min_qty=Decimal("1"), metadata={"pair":name,"min_notional":"1","base_currency_precision":2}) for name,asset in (("TESTINR","BTC"),("OTHERINR","ETH"))]
 
     async def market_tickers(self):
         return [{"market":name,"last_price":"100","volume":"1000"} for name in ("TESTINR", "OTHERINR")]
+
+    async def public_orderbook(self,pair):
+        return {"bids":{"100":"1000"},"asks":{"100.01":"1000"},"timestamp":int(datetime.now(timezone.utc).timestamp()*1000)}
 
     async def close(self):
         pass
@@ -150,7 +153,7 @@ class PaperSetupTests(unittest.IsolatedAsyncioTestCase):
             tx.put("configuration", "automation", {"enabled":True,"watchlist":[{"venue":"COINDCX","instrument_id":"TESTINR","timeframe":"15m"}]})
         worker = AutomationWorker(self.platform, self.venues)
         # A fixed eligible signal tests execution only, not strategy profitability.
-        with patch("app.platform.operations.operations_once", new=AsyncMock()), patch("app.platform.news_pipeline.poll_news", new=AsyncMock()), patch("app.platform.training_jobs.schedule_training", new=AsyncMock()), patch("app.platform.venues.dataset",return_value=[{"ts":now(),"available_at":now()}]), patch("app.platform.venues.model_predict",return_value={"ood":False,"probability_net_positive":0.9,"expected_net_return_pct":0.5,"drift_max_standard_deviations":1}):
+        with patch("app.platform.operations.operations_once", new=AsyncMock()), patch("app.platform.news_pipeline.poll_news", new=AsyncMock()), patch("app.platform.training_jobs.schedule_training", new=AsyncMock()), patch("app.platform.automation.model_predict",return_value={"ood":False,"probability_net_positive":0.9,"expected_net_return_pct":0.5,"drift_max_standard_deviations":1,"data_cutoff":now(),"model_id":model["id"]}):
             await worker.run_once()
             self.assertEqual(self.store.list("orders")[0]["status"], "ACKNOWLEDGED")
             await worker.run_once()
@@ -173,7 +176,7 @@ class PaperSetupTests(unittest.IsolatedAsyncioTestCase):
         with self.store.transaction() as tx:tx.put("configuration","automation",{"enabled":True,"watchlist":[{"venue":"COINDCX","instrument_id":"TESTINR","timeframe":"15m"}]})
         worker=AutomationWorker(self.platform,self.venues)
         cutoff=now()
-        with patch("app.platform.operations.operations_once",new=AsyncMock()),patch("app.platform.news_pipeline.poll_news",new=AsyncMock()),patch("app.platform.training_jobs.schedule_training",new=AsyncMock()),patch("app.platform.venues.dataset",return_value=[{"ts":cutoff,"available_at":cutoff}]),patch("app.platform.venues.model_predict",return_value={"ood":False,"probability_net_positive":.1,"expected_net_return_pct":-.5,"drift_max_standard_deviations":1,"data_cutoff":cutoff,"model_id":model["id"]}):
+        with patch("app.platform.operations.operations_once",new=AsyncMock()),patch("app.platform.news_pipeline.poll_news",new=AsyncMock()),patch("app.platform.training_jobs.schedule_training",new=AsyncMock()),patch("app.platform.venues.dataset",return_value=[{"ts":cutoff,"available_at":cutoff}]),patch("app.platform.automation.model_predict",return_value={"ood":False,"probability_net_positive":.1,"expected_net_return_pct":-.5,"drift_max_standard_deviations":1,"data_cutoff":cutoff,"model_id":model["id"]}):
             await worker.run_once()
             await worker.run_once()
         decisions=self.store.list("decisions")
@@ -191,7 +194,7 @@ class PaperSetupTests(unittest.IsolatedAsyncioTestCase):
         with self.store.transaction() as tx:tx.put("configuration","automation",{"enabled":True,"watchlist":[{"venue":"COINDCX","instrument_id":"TESTINR","timeframe":"15m"}]})
         worker=AutomationWorker(self.platform,self.venues)
         cutoff=now()
-        with patch("app.platform.operations.operations_once",new=AsyncMock()),patch("app.platform.news_pipeline.poll_news",new=AsyncMock()),patch("app.platform.training_jobs.schedule_training",new=AsyncMock()),patch("app.platform.venues.dataset",return_value=[{"ts":cutoff,"available_at":cutoff}]),patch("app.platform.venues.model_predict",return_value={"ood":False,"probability_net_positive":float('nan'),"expected_net_return_pct":float('nan'),"drift_max_standard_deviations":1}):
+        with patch("app.platform.operations.operations_once",new=AsyncMock()),patch("app.platform.news_pipeline.poll_news",new=AsyncMock()),patch("app.platform.training_jobs.schedule_training",new=AsyncMock()),patch("app.platform.venues.dataset",return_value=[{"ts":cutoff,"available_at":cutoff}]),patch("app.platform.automation.model_predict",return_value={"ood":False,"probability_net_positive":float('nan'),"expected_net_return_pct":float('nan'),"drift_max_standard_deviations":1}):
             result=await worker.run_once()
         self.assertEqual(result["outcomes"][0]["reason"],"INVALID_MODEL_OUTPUT")
         self.assertEqual(self.store.list("orders"),[])

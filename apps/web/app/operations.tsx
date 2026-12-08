@@ -28,6 +28,7 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
   const [allocation,setAllocation]=useState('1000');
   const [paperUpstox,setPaperUpstox]=useState(false);
   const [paperCoin,setPaperCoin]=useState(true);
+  const [paperCount,setPaperCount]=useState(10);
   const loaded = useRef(false);
 
   async function refresh() {
@@ -67,6 +68,8 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
   const preparing = setup.state === 'RUNNING';
   const setupRows = (setup.results as Row[] | undefined) ?? [];
   const recoveryRows = (worker.recovery as Row[] | undefined) ?? [];
+  const portfolio = (worker.paper_portfolio as Row | undefined) ?? {};
+  const selectedRows = (configuration.watchlist as Row[] | undefined) ?? [];
 
   return <>
     {error && <div role="alert" className="error">{error}</div>}
@@ -76,11 +79,13 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
       <div className="actions">
         <label><input type="checkbox" style={{width:'auto'}} checked={paperCoin} disabled={busy||preparing} onChange={e=>setPaperCoin(e.target.checked)}/> CoinDCX public market data</label>
         <label><input type="checkbox" style={{width:'auto'}} checked={paperUpstox} disabled={busy||preparing} onChange={e=>setPaperUpstox(e.target.checked)}/> Upstox (requires a current access token)</label>
+        <label>Instruments per market <select aria-label="Instruments per market" value={paperCount} disabled={busy||preparing} onChange={e=>setPaperCount(Number(e.target.value))}>{Array.from({length:10},(_,i)=>i+1).map(n=><option key={n} value={n}>{n}</option>)}</select></label>
       </div>
+      <p className="small muted">CoinDCX selects INR crypto pairs; Upstox selects NSE cash equities. Selection checks active listings, affordability, current spread/depth and usable history. Each instrument needs its own trained, backtested PAPER model. Profitable signals are estimates, not guaranteed returns.</p>
       <div className="actions section">
         <button disabled={busy||preparing||Boolean(configuration.enabled)||(!paperCoin&&!paperUpstox)} onClick={async()=>{
           const venues = [...(paperCoin?['COINDCX']:[]),...(paperUpstox?['UPSTOX']:[])];
-          await run('/automation/paper/setup',{venues,limit_per_venue:1});
+          await run('/automation/paper/setup',{venues,limit_per_venue:paperCount});
         }}>{preparing?'Preparing paper automation…':'Prepare and start PAPER'}</button>
         <button disabled={busy||!configuration.enabled} onClick={async()=>{
           const saved = configuration.watchlist ?? [];
@@ -88,15 +93,18 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
           setEnabled(false);
         }}>Pause new automatic decisions</button>
       </div>
+      {Boolean(configuration.enabled) && <p className="small muted">Pause new automatic decisions before preparing a different watchlist. Existing positions continue under protective monitoring.</p>}
       {Boolean(setup.state) && <div role="status" className="notice"><strong>Initial setup: {text(setup.state)}</strong> · {text(setup.stage)}</div>}
       {setupRows.length > 0 && <Records rows={setupRows} fields={['venue','symbol','state','reason','holdout_samples','backtest_trades']}/>}
       <h3 className="section">Current automatic decisions</h3>
-      <p className="small muted">Last cycle: {cycle.ts ? new Date(text(cycle.ts)).toLocaleString() : 'Waiting for the worker'}. No eligible signal can mean no trades.</p>
-      <Records rows={(cycle.outcomes as Row[]|undefined)??[]} fields={['venue','instrument','instrument_id','decision','status','reason']}/>
+      <p className="small muted">Last cycle: {cycle.ts ? new Date(text(cycle.ts)).toLocaleString() : 'Waiting for the worker'}. Scanned: {text(cycle.scanned_count ?? 0)}. Eligible signals: {text(cycle.eligible_count ?? 0)}. No eligible signal can mean no trades.</p>
+      <p className="small muted">Signals are ranked by estimated net return, then estimated probability. PAPER position limits: {text(portfolio.max_positions_venue ?? 1)} per market, {text(portfolio.max_positions_total ?? 2)} total; maximum planned open risk {text(portfolio.maximum_open_risk_pct ?? '0.50')}%. Cash reserve, per-trade risk and loss limits can reduce positions further.</p>
+      <Records rows={(cycle.outcomes as Row[]|undefined)??[]} fields={['venue','instrument','decision','reason','model_probability_pct','estimated_net_return_pct','selection_rank']}/>
+      <details className="section"><summary>Prepared watchlist ({selectedRows.length})</summary><Records rows={selectedRows} fields={['venue','instrument_id','timeframe']}/></details>
       {recoveryRows.length > 0 && <><h3 className="section">Automatic PAPER model recovery</h3><p className="small muted">Changed training history pauses entries while a replacement is trained and backtested. Failed recovery waits before retrying; it cannot approve real trading.</p><Records rows={recoveryRows} fields={['venue','instrument_id','state','stage','reason','retry_at']}/></>}
       <p className="small muted">Virtual capital stays separate from broker balances. Stop, target, freshness, allocation and loss limits remain active. The backend must stay running. An AWS deployment continues when your laptop is off; a local backend stops with your laptop.</p>
     </section>}
-    <div className="columns"><section className="card"><h2>Automation watchlist</h2><p className="muted">Select up to 10 permitted instruments. The worker can abstain. Live entries also require a validated champion, current account evidence and the independent supervisor.</p>
+    <div className="columns"><section className="card"><h2>Automation watchlist</h2><p className="muted">Select up to 10 permitted instruments per market, 20 total. Scanning more instruments does not increase available capital or guarantee more trades. Live entries also require a validated champion, current account evidence and the independent supervisor.</p>
       <form onSubmit={e=>{e.preventDefault();try{run('/automation',{enabled,watchlist:JSON.parse(watchlist)});}catch{setError('Watchlist must be a JSON array.');}}}>
         <label htmlFor="watchlist">Watchlist JSON</label><textarea id="watchlist" rows={6} value={watchlist} onChange={e=>setWatchlist(e.target.value)}/>
         <p className="small muted">Example: [{'{"venue":"UPSTOX","instrument_id":"NSE_EQ|…","timeframe":"15m"}'}]</p>

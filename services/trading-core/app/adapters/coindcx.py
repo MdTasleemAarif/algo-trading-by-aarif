@@ -115,6 +115,11 @@ class CoinDCXAdapter(TradingVenueAdapter):
         payload = response.json(parse_float=Decimal)
         return payload if isinstance(payload, list) else []
 
+    async def public_orderbook(self, pair: str) -> dict[str, Any]:
+        response=await self.client.get(f"{self.BASE_URL}/market_data/orderbook",params={"pair":pair})
+        response.raise_for_status()
+        return response.json(parse_float=Decimal)
+
     async def list_instruments(self) -> list[Instrument]:
         response = await self.client.get(f"{self.BASE_URL}/exchange/v1/markets_details")
         response.raise_for_status()
