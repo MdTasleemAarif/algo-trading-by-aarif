@@ -78,3 +78,8 @@ An isolated public-market run prepared and scanned ten CoinDCX models with actua
 closed candles and completed backtests. It sent no real orders. PostgreSQL SQL
 contracts and hosted deployment acceptance run separately through CI/rollout;
 these local results do not prove profitable live execution.
+
+Hosted validation also exposed an English-collation prefix-ordering difference
+between Supabase and local SQLite. Recent-window SQL explicitly uses byte ordering
+on PostgreSQL. A disposable PostgreSQL regression exercises an installed English
+collation; missing history still fails closed instead of authorizing an order.

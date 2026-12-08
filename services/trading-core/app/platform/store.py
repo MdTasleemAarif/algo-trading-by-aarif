@@ -107,9 +107,12 @@ class Transaction:
 
     def recent_candles(self, items, limit=60):
         queries=[];args=[]
+        # Timestamp keys require byte ordering. Locale collations can sort '~'
+        # before digits, making an otherwise valid prefix interval empty.
+        key='record_key COLLATE "C"' if self.postgres else 'record_key'
         for index,item in enumerate(items):
             prefix=f'{item["venue"]}:{item["instrument_id"]}:{item.get("timeframe","15m")}:'
-            queries.append(f"SELECT body FROM (SELECT body FROM platform_records WHERE collection=? AND record_key>=? AND record_key<? ORDER BY record_key DESC LIMIT ?) AS bars_{index}")
+            queries.append(f"SELECT body FROM (SELECT body FROM platform_records WHERE collection=? AND {key}>=? AND {key}<? ORDER BY {key} DESC LIMIT ?) AS bars_{index}")
             args.extend(("candles",prefix,prefix+"~",limit))
         return [json.loads(row[0]) for row in self.sql(" UNION ALL ".join(queries),tuple(args)).fetchall()] if queries else []
 

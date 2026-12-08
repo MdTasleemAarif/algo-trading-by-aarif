@@ -168,3 +168,15 @@ class PostgresContracts(unittest.TestCase):
             tx.events('test',[('PAIR_CHECKED',{'instrument':item['instrument_id']}) for item in items])
         self.assertTrue(self.store.integrity()['healthy'])
         self.assertEqual(len(self.store.list('candle_generations')),20)
+
+    def test_recent_window_ignores_database_locale_sorting(self):
+        with self.store.transaction() as tx:
+            available=tx.sql("SELECT collname FROM pg_collation WHERE collname IN ('en-US-x-icu','en-x-icu','en_US.utf8','en_US.UTF-8') ORDER BY collname LIMIT 1").fetchone()
+            if not available:self.skipTest('No English collation installed on this disposable database')
+            tx.connection.execute(sql.SQL('ALTER TABLE platform_records ALTER COLUMN record_key TYPE TEXT COLLATE {}').format(sql.Identifier('pg_catalog',available[0])))
+            item={'venue':'COINDCX','instrument_id':'BTCINR','timeframe':'15m'}
+            for minute in (0,15,30):
+                stamp=f'2026-12-01T00:{minute:02d}:00+00:00'
+                tx.put('candles',f'COINDCX:BTCINR:15m:{stamp}',{**item,'ts':stamp})
+            rows=tx.recent_candles([item],2)
+            self.assertEqual([r['ts'] for r in rows],['2026-12-01T00:30:00+00:00','2026-12-01T00:15:00+00:00'])
