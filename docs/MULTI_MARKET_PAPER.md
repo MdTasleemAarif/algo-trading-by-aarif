@@ -81,6 +81,9 @@ check that fence; a failed heartbeat blocks new entries. Error status retains
 the last completed scan time and is visible on the dashboard. Closed Upstox
 entry windows skip entry-history requests, while owned-position quote protection
 continues independently. These controls do not relax risk or signal thresholds.
+PAPER analysis relies on that bounded heartbeat instead of issuing a separate
+lease-write transaction for each instrument. Live planning keeps its per-item
+renewal, and both PAPER order submission and scan publication remain fenced.
 
 History downloads use bounded concurrency and venue pacing. Recent decision
 windows are cached by durable candle generation and refreshed after imports or

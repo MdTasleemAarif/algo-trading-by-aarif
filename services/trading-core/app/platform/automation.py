@@ -286,7 +286,10 @@ class AutomationWorker:
             refreshed=await asyncio.gather(*(backfill(i) for i in watchlist))
             if any(r is True for r in refreshed):snapshot=await asyncio.to_thread(self._snapshot,watchlist)
             for item,refresh in zip(watchlist,refreshed):
-                await asyncio.to_thread(self._renew_cycle,self._cycle_epoch)
+                if self.platform.mode.value in {"LIVE","LIVE_CANARY"}:
+                    await asyncio.to_thread(self._renew_cycle,self._cycle_epoch)
+                elif self._cycle_lease_failed:
+                    raise TradingError("AUTOMATION_FENCE_LOST")
                 venue,instrument,timeframe=identity(item)
                 try:
                     if venue in venue_errors:raise TradingError(venue_errors[venue])

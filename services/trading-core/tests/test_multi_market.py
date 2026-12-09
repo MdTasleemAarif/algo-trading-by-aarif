@@ -113,6 +113,25 @@ class MultiMarketTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(t.get_name()=='automation-lease-heartbeat' for t in asyncio.all_tasks()))
         self.assertEqual(self.store.list('orders'),[])
 
+    async def test_paper_scan_avoids_a_lease_write_for_every_instrument(self):
+        items=self.prepare(10)
+        with patch.object(self.worker.leadership,'renew',wraps=self.worker.leadership.renew) as renew,patch('app.platform.automation.model_predict',side_effect=lambda model,rows:{**self.prediction(model,rows),'probability_net_positive':.1,'expected_net_return_pct':-.5}):
+            result=await self.worker.run_once()
+        self.assertEqual(result['scanned_count'],len(items))
+        self.assertLess(renew.call_count,len(items))
+        self.assertEqual(self.store.list('orders'),[])
+
+    async def test_live_planning_retains_per_instrument_renewal(self):
+        from app.platform.contracts import Mode
+        items=self.prepare(3)
+        self.platform.mode=Mode.LIVE
+        self.worker.deployment=type('FixturePlanner',(),{'evaluate':AsyncMock(return_value={'decision':'NO_TRADE','reason':'LIVE_PLANNER_TEST_FIXTURE'})})()
+        with patch.object(self.worker.leadership,'renew',wraps=self.worker.leadership.renew) as renew:
+            result=await self.worker.run_once()
+        self.assertEqual(result['scanned_count'],len(items))
+        self.assertGreaterEqual(renew.call_count,len(items))
+        self.assertEqual(self.store.list('live_orders'),[])
+
     async def test_genuinely_expired_cycle_cannot_reacquire_publish_or_trade(self):
         items=self.prepare(1)
         snapshot=self.worker._snapshot(items)
