@@ -20,7 +20,14 @@ def identity(item):
     return item["venue"],item["instrument_id"],item.get("timeframe","15m")
 
 
+def entry_window_open(session):
+    current=datetime.now(timezone.utc)
+    return bool(session and aware(session["entry_start"])<=current<aware(session["entry_end"]))
+
+
 class AutomationWorker:
+    lease_heartbeat_seconds=20
+
     def __init__(self,platform,venues,deployment=None):
         self.platform,self.store,self.venues=platform,platform.store,venues
         self.deployment=deployment
@@ -31,6 +38,33 @@ class AutomationWorker:
         self.task=None;self.monitor_task=None
         self._history_cache={};self._model_cache={}
         self._cycle_epoch=None
+        self._cycle_lease_failed=False
+
+    def _cycle_fence(self,tx):
+        lease=tx.get("service_leases",self.leadership.name,{})
+        if self._cycle_lease_failed or self._cycle_epoch is None or (lease.get("owner"),lease.get("epoch"))!=(self.leadership.owner,self._cycle_epoch) or not lease.get("expires_at") or aware(lease["expires_at"])<=database_time(tx):
+            raise TradingError("AUTOMATION_FENCE_LOST")
+
+    def _renew_cycle(self,epoch):
+        if self._cycle_lease_failed:
+            raise TradingError("AUTOMATION_FENCE_LOST")
+        try:
+            return self.leadership.renew(epoch)
+        except Exception:
+            self._cycle_lease_failed=True
+            raise TradingError("AUTOMATION_FENCE_LOST") from None
+
+    async def _keep_cycle_lease(self,finished,epoch):
+        while not finished.is_set():
+            try:
+                await asyncio.wait_for(finished.wait(),self.lease_heartbeat_seconds)
+                return
+            except asyncio.TimeoutError:
+                pass
+            try:
+                await asyncio.to_thread(self._renew_cycle,epoch)
+            except TradingError:
+                return  # Submission and publication now fail their fence checks.
 
     def _ensure_async_primitives(self):
         loop=asyncio.get_running_loop()
@@ -97,8 +131,7 @@ class AutomationWorker:
         result={"venue":venue,"instrument":instrument,"timeframe":timeframe,"decision":"NO_TRADE"}
         rows=snapshot["histories"].get(identity(item),[])
         if venue=="UPSTOX":
-            session=snapshot["session"];current=datetime.now(timezone.utc)
-            if not session or not aware(session["entry_start"])<=current<aware(session["entry_end"]):
+            if not entry_window_open(snapshot["session"]):
                 return {**result,"reason":"MARKET_CLOSED_OR_ENTRY_WINDOW_CLOSED"}
         models=[m for m in snapshot["models"] if identity(m)==identity(item) and m["status"]=="PAPER_CHAMPION"]
         if not models:return {**result,"reason":"NO_PAPER_CHAMPION"}
@@ -148,9 +181,7 @@ class AutomationWorker:
         price=money(execution["limit_price"]);stop=floor_step(price*Decimal("0.995"),tick);target=floor_step(price*Decimal("1.01"),tick)
         if not 0<stop<price<target:return {**outcome,"decision":"NO_TRADE","reason":"TICK_SIZE_TOO_LARGE_FOR_STOP"}
         def guard(tx):
-            lease=tx.get("service_leases",self.leadership.name,{})
-            if (lease.get("owner"),lease.get("epoch"))!=(self.leadership.owner,self._cycle_epoch) or not lease.get("expires_at") or aware(lease["expires_at"])<=database_time(tx):
-                raise TradingError("AUTOMATION_FENCE_LOST")
+            self._cycle_fence(tx)
             generation=tx.get("candle_generations",":".join(identity(item)),{}).get("version",0)
             if generation!=outcome["candle_generation"]:
                 raise TradingError("MARKET_HISTORY_CHANGED_AFTER_ANALYSIS")
@@ -181,6 +212,8 @@ class AutomationWorker:
                 drift.append((f'{outcome["venue"]}:{outcome["instrument"]}:{prediction["model_id"]}',{"venue":outcome["venue"],"instrument_id":outcome["instrument"],
                     "model_id":prediction["model_id"],"ts":now(),"ood":prediction["ood"],"max_standard_deviations":prediction["drift_max_standard_deviations"]}))
         with self.store.transaction() as tx:
+            self._cycle_fence(tx)
+            report={**report,"last_successful_at":report["ts"]}
             tx.put("worker_status","automation",report)
             tx.put_many("drift",drift)
             keys=[key for key,_ in records]
@@ -201,6 +234,16 @@ class AutomationWorker:
             leadership=await asyncio.to_thread(self.leadership.acquire)
             self._cycle_epoch=leadership["epoch"]
         except TradingError:return {"enabled":False,"reason":"STANDBY_WORKER","outcomes":[]}
+        self._cycle_lease_failed=False
+        finished=asyncio.Event()
+        heartbeat=asyncio.create_task(self._keep_cycle_lease(finished,self._cycle_epoch),name="automation-lease-heartbeat")
+        try:
+            return await self._run_cycle(started)
+        finally:
+            finished.set()
+            await heartbeat
+
+    async def _run_cycle(self,started):
         await self.monitor_once()
         from app.platform.reports import maintenance
         await asyncio.to_thread(maintenance,self.platform)
@@ -229,7 +272,8 @@ class AutomationWorker:
                 venue,instrument,timeframe=identity(item)
                 rows=snapshot["histories"].get(identity(item),[])
                 if venue in venue_errors:return False
-                if venue=="UPSTOX" and not snapshot["session"]:return False
+                # Entry analysis is closed; protective quotes run independently.
+                if venue=="UPSTOX" and not entry_window_open(snapshot["session"]):return False
                 age=(datetime.now(timezone.utc)-aware(rows[-1]["available_at"])).total_seconds() if rows else float("inf")
                 if age<=TIMEFRAMES[timeframe]:return False
                 try:
@@ -242,9 +286,7 @@ class AutomationWorker:
             refreshed=await asyncio.gather(*(backfill(i) for i in watchlist))
             if any(r is True for r in refreshed):snapshot=await asyncio.to_thread(self._snapshot,watchlist)
             for item,refresh in zip(watchlist,refreshed):
-                leadership=await asyncio.to_thread(self.leadership.acquire)
-                if leadership["epoch"]!=self._cycle_epoch:
-                    raise TradingError("AUTOMATION_FENCE_LOST")
+                await asyncio.to_thread(self._renew_cycle,self._cycle_epoch)
                 venue,instrument,timeframe=identity(item)
                 try:
                     if venue in venue_errors:raise TradingError(venue_errors[venue])
@@ -276,13 +318,25 @@ class AutomationWorker:
         await asyncio.to_thread(self._save,report)
         return report
 
+    def _record_failure(self,protection,error):
+        key="paper_protection" if protection else "automation"
+        with self.store.transaction() as tx:
+            if not protection:
+                lease=tx.get("service_leases",self.leadership.name,{})
+                if (lease.get("owner"),lease.get("epoch"))!=(self.leadership.owner,self._cycle_epoch):
+                    return  # A predecessor cannot overwrite its successor's status.
+            previous=tx.get("worker_status",key,{})
+            last_successful=previous.get("last_successful_at") or (previous.get("ts") if not previous.get("error") else None)
+            tx.put("worker_status",key,{"ts":now(),"healthy":False,"error":getattr(error,"code",type(error).__name__),"last_successful_at":last_successful})
+
     async def start(self):
         self._ensure_async_primitives()
         async def loop(protection=False):
             while not self.stop_event.is_set():
                 try:await (self.monitor_once() if protection else self.run_once())
                 except Exception as error:
-                    with self.store.transaction() as tx:tx.put("worker_status","paper_protection" if protection else "automation",{"ts":now(),"healthy":False,"error":getattr(error,"code",type(error).__name__)})
+                    try:await asyncio.to_thread(self._record_failure,protection,error)
+                    except Exception:pass  # A database outage must not kill retries.
                 try:await asyncio.wait_for(self.stop_event.wait(),5 if protection else 10)
                 except asyncio.TimeoutError:pass
         self.task=asyncio.create_task(loop());self.monitor_task=asyncio.create_task(loop(True))

@@ -110,6 +110,7 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
       {Boolean(setup.state) && <div role="status" className="notice"><strong>Initial setup: {text(setup.state)}</strong> · {text(setup.stage)}</div>}
       {setupRows.length > 0 && <Records rows={setupRows} fields={['venue','symbol','state','reason','holdout_samples','backtest_trades']}/>}
       <h3 className="section">Current automatic decisions</h3>
+      {cycle.error!=null && <div role="alert" className="notice warn">Decision scan interrupted: {text(cycle.error)}. The worker retries automatically. Last completed scan: {cycle.last_successful_at ? new Date(text(cycle.last_successful_at)).toLocaleString() : 'Not yet confirmed'}.</div>}
       <p className="small muted">Last cycle: {cycle.ts ? new Date(text(cycle.ts)).toLocaleString() : 'Waiting for the worker'}. Scanned: {text(cycle.scanned_count ?? 0)}. Eligible signals: {text(cycle.eligible_count ?? 0)}. No eligible signal can mean no trades.</p>
       <p className="small muted">Signals are ranked by estimated net return, then estimated probability. PAPER position limits: {text(portfolio.max_positions_venue ?? 1)} per market, {text(portfolio.max_positions_total ?? 2)} total; maximum planned open risk {text(portfolio.maximum_open_risk_pct ?? '0.50')}%. Cash reserve, per-trade risk and loss limits can reduce positions further.</p>
       <Records rows={(cycle.outcomes as Row[]|undefined)??[]} fields={['venue','instrument','decision','reason','model_probability_pct','estimated_net_return_pct','selection_rank']}/>

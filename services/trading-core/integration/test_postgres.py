@@ -96,9 +96,13 @@ class PostgresContracts(unittest.TestCase):
         a=ServiceLease(self.store,"EXECUTION:UPSTOX","a");first=a.acquire()
         b=ServiceLease(Store(database_url=self.test_dsn),"EXECUTION:UPSTOX","b")
         with self.assertRaises(TradingError):b.acquire()
+        self.assertEqual(a.renew(first["epoch"])["epoch"],first["epoch"])
         with self.store.transaction() as tx:
             row=tx.get("service_leases","EXECUTION:UPSTOX");row["expires_at"]=(datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat();tx.put("service_leases","EXECUTION:UPSTOX",row)
+        with self.assertRaisesRegex(TradingError,"SERVICE_LEASE_LOST"):a.renew(first["epoch"])
         self.assertGreater(b.acquire()["epoch"],first["epoch"]);self.assertFalse(a.valid())
+        with self.assertRaisesRegex(TradingError,"SERVICE_LEASE_LOST"):a.renew(first["epoch"])
+        a.release();self.assertTrue(b.valid())
 
     def test_paper_promotion_lineage_and_recovery_use_postgres_fences(self):
         from app.platform.paper_recovery import PaperModelRecovery

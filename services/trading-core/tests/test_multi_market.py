@@ -85,6 +85,124 @@ class MultiMarketTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.list('orders'),[])
         self.assertEqual(self.store.list('live_orders'),[])
 
+    async def test_heartbeat_keeps_a_long_history_download_on_the_original_fence(self):
+        items=self.prepare(1)
+        snapshot=self.worker._snapshot(items)
+        snapshot['histories']={key:[] for key in snapshot['histories']}
+        clock=[datetime.now(timezone.utc)]
+        started=clock[0]
+        renewed=asyncio.Event();loop=asyncio.get_running_loop()
+        original=self.worker.leadership.renew;epochs=[]
+        def observe(epoch):
+            result=original(epoch);epochs.append(epoch)
+            loop.call_soon_threadsafe(renewed.set)
+            return result
+        async def slow_download(*args):
+            for seconds in (40,80,120):
+                renewed.clear();clock[0]=started+timedelta(seconds=seconds)
+                await asyncio.wait_for(renewed.wait(),2)
+            return {}
+        self.worker.lease_heartbeat_seconds=.01
+        self.venues.backfill=slow_download
+        with patch('app.platform.leadership.database_time',side_effect=lambda tx:clock[0]),patch('app.platform.automation.database_time',side_effect=lambda tx:clock[0]),patch.object(self.worker.leadership,'renew',side_effect=observe),patch.object(self.worker,'_snapshot',return_value=snapshot):
+            result=await self.worker.run_once()
+            self.assertTrue(self.worker.leadership.valid())
+        self.assertEqual(result['scanned_count'],1)
+        self.assertGreaterEqual(len(epochs),3)
+        self.assertEqual(set(epochs),{self.worker._cycle_epoch})
+        self.assertFalse(any(t.get_name()=='automation-lease-heartbeat' for t in asyncio.all_tasks()))
+        self.assertEqual(self.store.list('orders'),[])
+
+    async def test_genuinely_expired_cycle_cannot_reacquire_publish_or_trade(self):
+        items=self.prepare(1)
+        snapshot=self.worker._snapshot(items)
+        snapshot['histories']={key:[] for key in snapshot['histories']}
+        clock=[datetime.now(timezone.utc)]
+        async def expired_download(*args):clock[0]+=timedelta(seconds=91);return {}
+        self.venues.backfill=expired_download
+        with patch('app.platform.leadership.database_time',side_effect=lambda tx:clock[0]),patch('app.platform.automation.database_time',side_effect=lambda tx:clock[0]),patch.object(self.worker,'_snapshot',return_value=snapshot):
+            with self.assertRaisesRegex(TradingError,'AUTOMATION_FENCE_LOST'):
+                await self.worker.run_once()
+            row=self.store.read('service_leases','AUTOMATION')
+            self.assertEqual(row['epoch'],self.worker._cycle_epoch)
+            self.assertFalse(self.worker.leadership.valid())
+        self.assertEqual(self.store.list('orders'),[])
+        self.assertIsNone(self.store.read('worker_status','automation'))
+
+    async def test_successor_status_is_not_overwritten_by_old_cycle_or_error(self):
+        from app.platform.leadership import ServiceLease
+        self.worker._cycle_epoch=self.worker.leadership.acquire()['epoch']
+        with self.store.transaction() as tx:
+            lease=tx.get('service_leases','AUTOMATION');lease['expires_at']=(datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat();tx.put('service_leases','AUTOMATION',lease)
+        successor=ServiceLease(self.store,'AUTOMATION','replacement-worker');successor.acquire()
+        status={'enabled':True,'ts':now(),'outcomes':[],'scanned_count':20}
+        with self.store.transaction() as tx:tx.put('worker_status','automation',status)
+        with self.assertRaisesRegex(TradingError,'AUTOMATION_FENCE_LOST'):
+            self.worker._save({'enabled':False,'ts':now(),'outcomes':[]})
+        self.worker._record_failure(False,TradingError('AUTOMATION_FENCE_LOST'))
+        self.assertEqual(self.store.read('worker_status','automation'),status)
+
+    async def test_closed_stock_window_skips_history_and_retains_position_quotes(self):
+        items=self.prepare(1,('UPSTOX',))
+        with patch('app.platform.automation.model_predict',side_effect=self.prediction):
+            await self.worker.run_once()
+            await self.worker.monitor_once()
+        self.assertTrue(any(Decimal(p['quantity'])>0 for p in self.store.list('positions')))
+        self.venues.quoted=[]
+        self.venues.calendar=AsyncMock()
+        self.venues.backfill=AsyncMock()
+        current=datetime.now(timezone.utc)
+        from zoneinfo import ZoneInfo
+        day=current.astimezone(ZoneInfo('Asia/Kolkata')).date().isoformat()
+        with self.store.transaction() as tx:
+            tx.put('market_sessions',day,{'entry_start':(current-timedelta(hours=2)).isoformat(),'entry_end':(current-timedelta(hours=1)).isoformat(),'exit_start':(current+timedelta(hours=1)).isoformat()})
+        snapshot=self.worker._snapshot(items)
+        snapshot['histories']={key:[] for key in snapshot['histories']}
+        with patch.object(self.worker,'_snapshot',return_value=snapshot):result=await self.worker.run_once()
+        self.assertEqual(result['outcomes'][0]['reason'],'MARKET_CLOSED_OR_ENTRY_WINDOW_CLOSED')
+        self.venues.backfill.assert_not_awaited()
+        self.assertIn(('UPSTOX','UPSTOX_00'),self.venues.quoted)
+
+    async def test_failed_heartbeat_blocks_entries_even_before_the_previous_ttl_ends(self):
+        items=self.prepare(1)
+        snapshot=self.worker._snapshot(items)
+        self.worker._cycle_epoch=self.worker.leadership.acquire()['epoch']
+        with patch('app.platform.automation.model_predict',side_effect=self.prediction):outcome=self.worker._analyse(items[0],snapshot)
+        with patch.object(self.worker.leadership,'renew',side_effect=RuntimeError('database unavailable')):
+            with self.assertRaisesRegex(TradingError,'AUTOMATION_FENCE_LOST'):
+                self.worker._renew_cycle(self.worker._cycle_epoch)
+        self.assertTrue(self.worker.leadership.valid())
+        with self.assertRaisesRegex(TradingError,'AUTOMATION_FENCE_LOST'):
+            await self.worker._submit(items[0],outcome)
+        self.assertEqual(self.store.list('orders'),[])
+
+    async def test_error_status_retains_last_completed_scan_timestamp(self):
+        self.worker._cycle_epoch=self.worker.leadership.acquire()['epoch']
+        completed=now()
+        with self.store.transaction() as tx:tx.put('worker_status','automation',{'ts':completed,'enabled':True,'outcomes':[]})
+        self.worker._record_failure(False,TradingError('AUTOMATION_FENCE_LOST'))
+        self.assertEqual(self.store.read('worker_status','automation')['last_successful_at'],completed)
+        self.worker._record_failure(False,TradingError('AUTOMATION_FENCE_LOST'))
+        self.assertEqual(self.store.read('worker_status','automation')['last_successful_at'],completed)
+
+    async def test_status_write_failure_does_not_terminate_worker_retries(self):
+        class FastEvent:
+            stopped=False
+            def is_set(self):return self.stopped
+            def set(self):self.stopped=True
+            async def wait(self):await asyncio.sleep(0);return self.stopped
+        self.worker._ensure_async_primitives()
+        self.worker.stop_event=FastEvent()
+        calls=[]
+        async def cycle():
+            calls.append(1)
+            if len(calls)==1:raise TradingError('TEST_DATABASE_OUTAGE')
+            self.worker.stop_event.set()
+        with patch.object(self.worker,'run_once',side_effect=cycle),patch.object(self.worker,'monitor_once',new=AsyncMock()),patch.object(self.worker,'_record_failure',side_effect=RuntimeError('TEST_STATUS_STORE_UNAVAILABLE')):
+            await self.worker.start()
+            await asyncio.wait_for(self.worker.task,2)
+        self.assertEqual(len(calls),2)
+
     async def test_ranked_signals_can_open_two_crypto_positions_within_shared_capital(self):
         self.prepare()
         with patch('app.platform.automation.model_predict',side_effect=self.prediction):

@@ -35,6 +35,17 @@ class ServiceLease:
             current=database_time(tx);row=tx.get("service_leases",self.name,{})
             return row.get("owner")==self.owner and row.get("epoch")==self.epoch and bool(row.get("expires_at") and aware(row["expires_at"])>current)
 
+    def renew(self, epoch):
+        """Extend only a still-active fence; never revive or acquire ownership."""
+        with self.store.transaction() as tx:
+            current=database_time(tx)
+            row=tx.get("service_leases",self.name,{})
+            if epoch is None or (row.get("owner"),row.get("epoch"))!=(self.owner,epoch) or not row.get("expires_at") or aware(row["expires_at"])<=current:
+                raise TradingError("SERVICE_LEASE_LOST")
+            row.update(renewed_at=current.isoformat(),expires_at=(current+timedelta(seconds=self.ttl)).isoformat())
+            tx.put("service_leases",self.name,row)
+            return row
+
     def release(self):
         with self.store.transaction() as tx:
             row=tx.get("service_leases",self.name,{})
