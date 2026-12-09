@@ -11,7 +11,8 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from app.platform.contracts import Mode, TradingError
 from app.platform.engine import TradingPlatform
@@ -35,6 +36,13 @@ class Login(Strict):
     password: str = Field(min_length=1, max_length=1024)
     otp: str = Field(default="",max_length=100)
     recovery: bool = False
+
+
+class PaperTokenRequest(Strict):
+    access_token: SecretStr = Field(min_length=20, max_length=8192)
+    expires_at: str = Field(min_length=20, max_length=40)
+    password: SecretStr = Field(min_length=1, max_length=1024)
+    otp: str = Field(default="", max_length=6)
 
 
 class InstrumentRequest(Strict):
@@ -217,6 +225,11 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
     @app.exception_handler(TradingError)
     async def trading_error(request: Request, exc: TradingError):
         return JSONResponse({"error": exc.code, "detail": str(exc)}, status_code=409)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError):
+        # Validation errors must not reflect credential inputs to clients/logs.
+        return JSONResponse({"detail": [{"loc": list(e["loc"]), "type": e["type"], "msg": e["msg"]} for e in exc.errors()]}, status_code=422)
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):
@@ -435,6 +448,13 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
     @app.post("/venues/{venue}/check")
     async def venue_check(venue: VenueName, user=Depends(owner)):
         return await venues.status(venue)
+
+    @app.post("/venues/UPSTOX/paper-token")
+    async def paper_market_data_token(body: PaperTokenRequest, user=Depends(owner)):
+        if not auth.reauthenticate(user["username"], body.password.get_secret_value(), body.otp):
+            raise HTTPException(403, "Reauthentication failed")
+        from app.platform.paper_credentials import save_upstox_token
+        return await save_upstox_token(platform, body.access_token.get_secret_value(), body.expires_at, user["username"])
 
     @app.post("/venues/{venue}/sync")
     async def venue_sync(venue: VenueName, user=Depends(owner)):

@@ -21,6 +21,7 @@ The Python core listens on 8000 locally. The dashboard calls /api/* through Nest
 | POST /models/{id}/approve-live | Economic/paper evidence approval; accepts username, password, otp |
 | POST /news; GET /reports/{period} | Manual news evidence and paper/live-separated reports |
 | POST /venues/{venue}/check, /sync; /venues/UPSTOX/calendar | Read-only venue and official NSE session observations |
+| POST /venues/UPSTOX/paper-token | Owner + password/MFA + CSRF; verify and encrypt PAPER-only token with actual expiry; never returns credentials |
 | POST /universe/{venue}/discover | Rotating bounded coarse liquidity scan |
 | GET /automation/status; POST /automation, /automation/run-once | Watchlist/worker controls; no bypass of live gates |
 | GET /live/status | Separate actual jobs, orders, fills, positions, coverage, locks and provisional charges |

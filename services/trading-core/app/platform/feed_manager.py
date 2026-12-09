@@ -42,8 +42,8 @@ class FeedManager:
                     self.pipeline.drain(1000)
                 async def gap(reason):
                     for item in items:self.pipeline.mark_gap(venue,item["instrument_id"],reason)
-                source=upstox_source if venue=="UPSTOX" else coin_source
-                source_task=asyncio.create_task(source(items,events,gap))
+                source = upstox_source(items,events,gap,access_token=self.venues.upstox_credential()["token"]) if venue=="UPSTOX" else coin_source(items,events,gap)
+                source_task=asyncio.create_task(source)
                 while not source_task.done() and not self.stop_event.is_set():
                     lease.acquire()
                     try:await asyncio.wait_for(asyncio.shield(source_task),3)
@@ -79,7 +79,7 @@ class FeedManager:
         if config["enabled"]:
             for venue in ("UPSTOX","COINDCX"):
                 items=[]
-                for item in watch[:10]:
+                for item in [i for i in watch if i["venue"]==venue][:10]:
                     if item["venue"]==venue:
                         info=self.store.read("instruments",f'{venue}:{item["instrument_id"]}')
                         if info:items.append({**info,"timeframe":item.get("timeframe","15m")})

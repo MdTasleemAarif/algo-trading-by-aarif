@@ -87,9 +87,9 @@ class CoinDecoder:
         return [row]
 
 
-async def upstox_source(items,on_events,on_gap):
+async def upstox_source(items,on_events,on_gap,access_token=None):
     import upstox_client
-    token=os.getenv("UPSTOX_ACCESS_TOKEN","")
+    token=os.getenv("UPSTOX_ACCESS_TOKEN","") if access_token is None else access_token
     if not token:raise TradingError("UPSTOX_AUTH_REQUIRED")
     loop=asyncio.get_running_loop();queue=asyncio.Queue(maxsize=256)
     config=upstox_client.Configuration();config.access_token=token

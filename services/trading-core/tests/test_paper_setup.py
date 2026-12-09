@@ -98,6 +98,33 @@ class PaperSetupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.setup.status()["state"], "BLOCKED")
         self.assertFalse(self.store.read("configuration", "automation", {}).get("enabled", False))
 
+    async def test_preparing_one_market_preserves_the_other_and_capital(self):
+        retained = {"venue":"UPSTOX","instrument_id":"NSE_EQ|RETAINED","timeframe":"15m"}
+        with self.store.transaction() as tx:
+            tx.put("configuration","automation",{"enabled":False,"watchlist":[retained]})
+        accounts = self.store.list("accounts")
+        with patch("app.platform.paper_setup.train",side_effect=self.train),patch("app.platform.paper_setup.backtest",return_value={"id":"test-backtest","trade_count":3}):
+            self.setup.start(["COINDCX"],2,"owner")
+            await self.setup.task
+        config=self.store.read("configuration","automation")
+        self.assertEqual(self.setup.status()["state"],"READY")
+        self.assertEqual(len(config["watchlist"]),3)
+        self.assertIn(retained,config["watchlist"])
+        self.assertEqual(self.store.list("accounts"),accounts)
+
+    async def test_concurrent_owner_change_is_not_overwritten_by_setup(self):
+        async def changed(*args):
+            with self.store.transaction() as tx:tx.put("configuration","automation",{"enabled":False,"watchlist":[{"venue":"UPSTOX","instrument_id":"NSE_EQ|NEW","timeframe":"15m"}]})
+            return {"source":"VENUE_BACKFILL"}
+        self.venues.backfill=changed
+        with patch("app.platform.paper_setup.train",side_effect=self.train),patch("app.platform.paper_setup.backtest",return_value={"id":"test-backtest","trade_count":3}):
+            self.setup.start(["COINDCX"],1,"owner")
+            await self.setup.task
+        self.assertEqual(self.setup.status()["reason"],"AUTOMATION_CHANGED_DURING_SETUP")
+        config=self.store.read("configuration","automation")
+        self.assertFalse(config["enabled"])
+        self.assertEqual(config["watchlist"][0]["instrument_id"],"NSE_EQ|NEW")
+
     async def test_local_restart_clears_a_stuck_setup_without_enabling_trades(self):
         with self.store.transaction() as tx:
             tx.put("paper_setup", "latest", {"id":"interrupted-fixture","state":"RUNNING"})

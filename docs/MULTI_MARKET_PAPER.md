@@ -11,6 +11,8 @@ profitable strategy or guarantee income.
 Under **Automation & security**, pause new decisions, choose the markets and
 the number of instruments per market, then select **Prepare and start PAPER**.
 Preparation requires a flat paper account and retains existing money and history.
+Preparing just one venue retains the other venue's current watchlist. An owner
+configuration change during preparation prevents the job from overwriting it.
 It imports real data, trains and backtests each candidate before paper promotion.
 If fewer instruments can be prepared, the result is explicitly `PARTIAL`.
 
@@ -21,7 +23,26 @@ Watch-only candidates can be monitored while awaiting improved liquidity; they
 still cannot bypass execution spread, participation or capital constraints.
 Stablecoins and unknown listings are not added merely because of reported volume.
 Upstox selection uses verified NSE cash instruments and needs a current access
-token and usable market data. It remains pending until credentials are available.
+token and usable market data. The BOD instrument file's NSE tick sizes are converted
+from paise to rupees. Backfills use the separate intraday endpoint for today's
+bars and the historical endpoint for earlier sessions; incomplete bars are excluded.
+
+### Renewing the Upstox PAPER token
+
+Under **Automation & security**, open **Renew Upstox PAPER market data access**.
+Enter the new token, actual timezone-aware expiry, owner password and a fresh
+authenticator code when MFA is enabled. The backend verifies the token with
+Upstox before replacing the encrypted PAPER credential. No token is returned,
+audited or exported. The owner-managed encryption key stays outside the database.
+This operation requires the server's existing `APP_ENCRYPTION_KEY`; it creates
+no new environment key and does not change live credentials.
+
+Standard tokens expire at 03:30 IST. The backend rejects expired credentials and
+expiries after the next 03:30 IST boundary. Renew before the next stock session;
+daily user authentication is still required. The PAPER upload never enables
+live trading, and LIVE runtimes continue using their separate server environment.
+Official references: [token expiry](https://upstox.com/developer/api-documentation/get-token/)
+and [current-day candles](https://upstox.com/developer/api-documentation/v3/get-intra-day-candle-data/).
 
 ## Decisions and concurrent positions
 
@@ -83,3 +104,9 @@ Hosted validation also exposed an English-collation prefix-ordering difference
 between Supabase and local SQLite. Recent-window SQL explicitly uses byte ordering
 on PostgreSQL. A disposable PostgreSQL regression exercises an installed English
 collation; missing history still fails closed instead of authorizing an order.
+
+The Upstox extension also passed an isolated preparation of ten NSE equities
+using actual broker history, separate current-day candles, training and backtests.
+It placed no orders. Token tests cover encryption, session/CSRF/owner/password
+checks, rejected/expired tokens, runtime fencing and live credential separation.
+These tests establish operation, not a profitable edge or live eligibility.

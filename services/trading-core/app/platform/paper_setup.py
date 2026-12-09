@@ -45,7 +45,8 @@ class PaperSetup:
         if config.get("enabled"):
             raise TradingError("PAUSE_AUTOMATION_BEFORE_PREPARING")
         job = {"id": uuid4().hex, "state": "RUNNING", "started_at": now(), "updated_at": now(), "venues": venues,
-               "timeframe": "15m", "limit_per_venue": limit, "stage": "Checking market data", "results": [], "selected": []}
+               "timeframe": "15m", "limit_per_venue": limit, "stage": "Checking market data", "results": [], "selected": [],
+               "previous_configuration": config}
         self.save(job)
         self.task = asyncio.create_task(self.prepare(job, actor))
         return job
@@ -166,11 +167,18 @@ class PaperSetup:
                     from app.platform.execution_mode import mode_allowed
                     if self.platform.mode!=Mode.PAPER or not mode_allowed(tx,live=False):
                         raise TradingError("PAPER_MODE_REQUIRED")
-                    validate_watchlist(job["selected"])
+                    current = tx.get("configuration", "automation", {"enabled": False, "watchlist": []})
+                    if current != job.get("previous_configuration", current):
+                        raise TradingError("AUTOMATION_CHANGED_DURING_SETUP")
+                    # Preparing stocks must preserve the existing crypto watchlist.
+                    prepared_venues = {i["venue"] for i in job["selected"]}
+                    retained = [i for i in current.get("watchlist", []) if i["venue"] not in prepared_venues]
+                    combined = retained + job["selected"]
+                    validate_watchlist(combined)
                     if job["limit_per_venue"]>1:
                         tx.put("configuration","paper_portfolio",{"enabled":True,"max_positions_venue":2,"max_positions_total":2,"maximum_open_risk_pct":"0.50","actor":actor,"ts":now(),"live_limits_unchanged":True})
-                    tx.put("configuration", "automation", {"enabled": True, "watchlist": job["selected"]})
-                    tx.event(actor, "AUTOMATIC_PAPER_PREPARED", {"setup_id": job["id"], "watchlist": job["selected"], "mode": "PAPER"})
+                    tx.put("configuration", "automation", {"enabled": True, "watchlist": combined})
+                    tx.event(actor, "AUTOMATIC_PAPER_PREPARED", {"setup_id": job["id"], "watchlist": combined, "mode": "PAPER"})
                 counts={venue:sum(i["venue"]==venue for i in job["selected"]) for venue in job["venues"]}
                 job["prepared_counts"]=counts
                 job["state"] = "READY" if all(n==job["limit_per_venue"] for n in counts.values()) else "PARTIAL"

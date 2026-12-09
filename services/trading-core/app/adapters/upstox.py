@@ -163,7 +163,8 @@ class UpstoxAdapter(TradingVenueAdapter):
                 venue=Venue.UPSTOX,
                 instrument_id=str(item["instrument_key"]),
                 symbol=str(item.get("trading_symbol") or item["instrument_key"]),
-                tick_size=Decimal(str(item.get("tick_size", 0))) if item.get("tick_size") is not None else None,
+                # The JSON BOD master publishes NSE tick sizes in paise.
+                tick_size=Decimal(str(item["tick_size"])) / 100 if item.get("tick_size") is not None else None,
                 qty_step=Decimal("1"),
                 min_qty=Decimal("1"),
                 active=True,
@@ -218,6 +219,22 @@ class UpstoxAdapter(TradingVenueAdapter):
         url = f"{self.BASE_URL}/v3/historical-candle/{key}/{unit}/{interval}/{td}/{fd}"
         response = await self.client.get(url, headers=self._headers())
         response.raise_for_status()
+        return self._candles(response, instrument_id, timeframe)
+
+    async def intraday_candles(self, instrument_id: str, timeframe: str) -> list[Candle]:
+        mapping = {"1m":("minutes","1"), "3m":("minutes","3"), "5m":("minutes","5"), "10m":("minutes","10"),
+                   "15m":("minutes","15"), "30m":("minutes","30"), "1h":("hours","1"), "2h":("hours","2"),
+                   "4h":("hours","4"), "1d":("days","1")}
+        if timeframe not in mapping:
+            raise ValueError(f"unsupported Upstox intraday timeframe: {timeframe}")
+        unit, interval = mapping[timeframe]
+        key = quote(instrument_id, safe="")
+        response = await self.client.get(f"{self.BASE_URL}/v3/historical-candle/intraday/{key}/{unit}/{interval}", headers=self._headers())
+        response.raise_for_status()
+        return self._candles(response, instrument_id, timeframe)
+
+    @staticmethod
+    def _candles(response: httpx.Response, instrument_id: str, timeframe: str) -> list[Candle]:
         rows = response.json(parse_float=Decimal).get("data", {}).get("candles", [])
         result: list[Candle] = []
         for row in rows:

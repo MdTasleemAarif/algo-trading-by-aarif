@@ -36,10 +36,16 @@ class VenueService:
 
     def adapter(self, venue: str):
         if venue == "UPSTOX":
-            return UpstoxAdapter(os.getenv("UPSTOX_ACCESS_TOKEN", ""), os.getenv("UPSTOX_ALGO_NAME", ""))
+            credential = self.upstox_credential()
+            return UpstoxAdapter(credential["token"], os.getenv("UPSTOX_ALGO_NAME", ""))
         if venue == "COINDCX":
             return CoinDCXAdapter(os.getenv("COINDCX_API_KEY", ""), os.getenv("COINDCX_API_SECRET", ""))
         raise TradingError("INVALID_VENUE")
+
+    def upstox_credential(self):
+        from app.platform.paper_credentials import upstox_credential
+        return upstox_credential(self.platform) or {"token": os.getenv("UPSTOX_ACCESS_TOKEN", ""),
+            "expires_at": os.getenv("UPSTOX_TOKEN_EXPIRES_AT", ""), "source": "SERVER_ENVIRONMENT"}
 
     async def throttle(self, venue: str) -> None:
         loop=asyncio.get_running_loop()
@@ -58,10 +64,12 @@ class VenueService:
             await self.throttle(venue)
             health = await adapter.health()
             if venue == "UPSTOX":
-                expiry = os.getenv("UPSTOX_TOKEN_EXPIRES_AT", "")
+                credential = self.upstox_credential()
+                expiry = credential["expires_at"]
                 configured_ip = os.getenv("UPSTOX_STATIC_IP", "").strip()
-                health["auth_state"] = "AUTH_REQUIRED" if not os.getenv("UPSTOX_ACCESS_TOKEN") else "AUTH_EXPIRY_UNVERIFIED" if not expiry else "AUTH_VALID" if aware(expiry) > datetime.now(timezone.utc) else "AUTH_EXPIRED"
+                health["auth_state"] = "AUTH_EXPIRED" if expiry and aware(expiry) <= datetime.now(timezone.utc) else "AUTH_REQUIRED" if not credential["token"] else "AUTH_REJECTED" if not health.get("healthy") else "AUTH_EXPIRY_UNVERIFIED" if not expiry else "AUTH_VALID"
                 health["expires_at"] = expiry or None
+                health["credential_source"] = credential["source"]
                 health["static_ip_configured"] = bool(configured_ip)
                 health["algo_name_configured"] = bool(os.getenv("UPSTOX_ALGO_NAME", "").strip())
                 health["static_ip_registration_state"] = "UNVERIFIED"
@@ -121,7 +129,14 @@ class VenueService:
                 start, end = datetime.fromisoformat(from_date), datetime.fromisoformat(to_date)
                 if end < start or (end - start).days > 30:
                     raise TradingError("MAX_30_DAYS_PER_HISTORY_REQUEST")
-                cs = await adapter.historical_candles(instrument, timeframe, from_date, to_date)
+                today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+                cs = []
+                if start.date() < today:
+                    historical_end = min(end.date(), today - timedelta(days=1)).isoformat()
+                    cs = await adapter.historical_candles(instrument, timeframe, from_date, historical_end)
+                if start.date() <= today <= end.date():
+                    await self.throttle(venue)
+                    cs += await adapter.intraday_candles(instrument, timeframe)
             else:
                 pair = info.get("metadata", {}).get("pair")
                 if not pair:

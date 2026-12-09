@@ -29,6 +29,9 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
   const [paperUpstox,setPaperUpstox]=useState(false);
   const [paperCoin,setPaperCoin]=useState(true);
   const [paperCount,setPaperCount]=useState(10);
+  const [paperToken,setPaperToken]=useState('');
+  const [paperTokenExpiry,setPaperTokenExpiry]=useState('');
+  const [tokenHealth,setTokenHealth]=useState<Row>({});
   const loaded = useRef(false);
 
   async function refresh() {
@@ -76,12 +79,22 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
     {mode === 'PAPER' && <section className="card section">
       <div className="cardhead"><h2>Automatic paper trading</h2><span className="pill amber">{configuration.enabled ? 'ENABLED' : 'OFF'}</span></div>
       <p>Prepare market history, train a strategy, run a backtest, and start automatic decisions using virtual money. A trade is taken only when the signal and risk checks pass.</p>
+      <details className="section"><summary>Renew Upstox PAPER market data access</summary>
+        <p className="small muted">Save a fresh Upstox access token on the backend. This updates PAPER market data only. Ordinary Upstox tokens expire at 03:30 IST; renew before the next stock trading session.</p>
+        <form onSubmit={async e=>{e.preventDefault();try{const saved=await run('/venues/UPSTOX/paper-token',{access_token:paperToken,expires_at:paperTokenExpiry,password,otp});if(saved)setTokenHealth(saved);}finally{setPaperToken('');}}}>
+          <label htmlFor="paper-upstox-token">Upstox access token</label><input id="paper-upstox-token" type="password" autoComplete="off" value={paperToken} onChange={e=>setPaperToken(e.target.value)} required/>
+          <label htmlFor="paper-upstox-expiry" className="section">Actual expiry with timezone</label><input id="paper-upstox-expiry" placeholder="YYYY-MM-DDT03:30:00+05:30" value={paperTokenExpiry} onChange={e=>setPaperTokenExpiry(e.target.value)} required/>
+          <p className="small muted">Enter your owner password and, when enabled, a fresh authenticator code in the security section below before saving.</p>
+          <button disabled={busy||!password||!paperToken||!paperTokenExpiry}>Save PAPER access token</button>
+        </form>
+        {tokenHealth.expires_at!=null && <p role="status">PAPER market data access verified. Expires {text(tokenHealth.expires_at)}.</p>}
+      </details>
       <div className="actions">
         <label><input type="checkbox" style={{width:'auto'}} checked={paperCoin} disabled={busy||preparing} onChange={e=>setPaperCoin(e.target.checked)}/> CoinDCX public market data</label>
         <label><input type="checkbox" style={{width:'auto'}} checked={paperUpstox} disabled={busy||preparing} onChange={e=>setPaperUpstox(e.target.checked)}/> Upstox (requires a current access token)</label>
         <label>Instruments per market <select aria-label="Instruments per market" value={paperCount} disabled={busy||preparing} onChange={e=>setPaperCount(Number(e.target.value))}>{Array.from({length:10},(_,i)=>i+1).map(n=><option key={n} value={n}>{n}</option>)}</select></label>
       </div>
-      <p className="small muted">CoinDCX selects INR crypto pairs; Upstox selects NSE cash equities. Selection checks active listings, affordability, current spread/depth and usable history. Each instrument needs its own trained, backtested PAPER model. Profitable signals are estimates, not guaranteed returns.</p>
+      <p className="small muted">CoinDCX selects INR crypto pairs; Upstox selects NSE cash equities. Preparing one market retains the other market's watchlist. Selection checks active listings, affordability, current spread/depth and usable history. Each instrument needs its own trained, backtested PAPER model. Profitable signals are estimates, not guaranteed returns.</p>
       <div className="actions section">
         <button disabled={busy||preparing||Boolean(configuration.enabled)||(!paperCoin&&!paperUpstox)} onClick={async()=>{
           const venues = [...(paperCoin?['COINDCX']:[]),...(paperUpstox?['UPSTOX']:[])];
