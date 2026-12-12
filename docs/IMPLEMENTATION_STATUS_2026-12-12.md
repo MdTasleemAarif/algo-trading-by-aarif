@@ -40,6 +40,10 @@ Existing records and capital are preserved.
   not reset accounts or enable LIVE. Interrupted studies require a new request.
 - AI Decision shows regime, setup, independent confirmations, blockers and an
   analytical ATR plan alongside recorded order evidence.
+- History corrections and resolution pointers are pipelined in batches while
+  preserving raw observations and atomicity. Research database waits run off
+  the HTTP event loop. These changes address the dashboard delay observed
+  during a large hosted import; a 500-row repair has bounded SQL round trips.
 
 ## Environment and Upstox renewal
 
@@ -83,10 +87,10 @@ tax and hosting/data charges are excluded.
 
 ## Verification and pending scope
 
-Local checks: **315 core regression tests passed (one PostgreSQL integration
-suite skipped locally), 16 focused credential/API checks passed including the
-additional expired-health test, web build passed, 30 isolated stack/browser
-checks passed**.
+Local checks: **318 core regression tests passed (one PostgreSQL integration
+suite skipped locally), web build passed, 30 isolated stack/browser checks
+passed**. PostgreSQL integration and native encrypted backup/empty-target
+restore also passed in the preceding release's GitHub CI.
 Coverage includes causal features, NSE aggregation, exit ambiguity, cost stress,
 negative-evidence rejection, pending-fill checks, study fences and read-only
 Analytics credentials. Expired stored health cannot appear as currently valid.

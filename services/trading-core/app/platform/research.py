@@ -88,6 +88,7 @@ def import_candles(store: Store, rows: list[dict], source: str, actor: str) -> d
         if len(tx.all("candles")) + sum(tx.get("candles",key) is None for key,_ in parsed) > 100000:
             raise TradingError("LOCAL_RESEARCH_STORAGE_LIMIT", "Export/archive older datasets before ingesting more")
         new_candles = []
+        revisions, resolutions = [], []
         for key, item in parsed:
             previous = tx.get("candles", key)
             resolution = tx.get("candle_resolutions",key)
@@ -97,9 +98,9 @@ def import_candles(store: Store, rows: list[dict], source: str, actor: str) -> d
             changed = previous and any(money(previous[k]) != money(item[k]) for k in numeric)
             if previous and (changed or previous["source"] != item["source"]):
                 # Corrections are retained separately; never overwrite historical evidence.
-                tx.put("candle_revisions", f"{key}:{item['ingested_at']}", item)
+                revisions.append((f"{key}:{item['ingested_at']}", item))
                 if source=="VENUE_BACKFILL":
-                    tx.put("candle_resolutions",key,{"key":key,"revision_key":f"{key}:{item['ingested_at']}","resolved_at":now(),"source":"VERIFIED_VENUE_REPAIR"})
+                    resolutions.append((key,{"key":key,"revision_key":f"{key}:{item['ingested_at']}","resolved_at":now(),"source":"VERIFIED_VENUE_REPAIR"}))
                     if changed:
                         invalidate_models(tx, item, key, "CAPTURED_CANDLE_REVISED",model_groups.get((item["venue"],item["instrument_id"],item["timeframe"]),[]))
                     changed_datasets.add((item["venue"],item["instrument_id"],item["timeframe"]))
@@ -108,6 +109,8 @@ def import_candles(store: Store, rows: list[dict], source: str, actor: str) -> d
                 new_candles.append((key,item))
                 invalidate_models(tx, item, key, "CAPTURED_HISTORY_GAP_FILLED",model_groups.get((item["venue"],item["instrument_id"],item["timeframe"]),[]))
                 changed_datasets.add((item["venue"],item["instrument_id"],item["timeframe"]))
+        tx.put_many("candle_revisions",revisions)
+        tx.put_many("candle_resolutions",resolutions)
         tx.put_many("candles",new_candles)
         for venue,instrument,timeframe in changed_datasets:touch_candle_generation(tx,venue,instrument,timeframe)
         tx.event(actor, "CANDLES_IMPORTED", {"count": len(parsed), "source": source})

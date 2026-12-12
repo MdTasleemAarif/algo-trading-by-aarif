@@ -22,6 +22,7 @@ class ContextStudy:
         self.start_lock=None
 
     def _fence(self,tx,study):
+        tx.prefetch(("service_leases","context_studies","configuration","costs"))
         current=database_time(tx);row=tx.get("service_leases",self.lease.name,{})
         active=tx.get("context_studies","latest",{})
         if (row.get("owner"),row.get("epoch"))!=(study["owner"],study["epoch"]) or not row.get("expires_at") or aware(row["expires_at"])<=current or active.get("id")!=study["id"] or active.get("state")!="RUNNING":
@@ -73,8 +74,7 @@ class ContextStudy:
             if final:row.update(state=final,finished_at=database_time(tx).isoformat())
             tx.put("context_studies","latest",row)
 
-    async def _train(self,study,item):
-        process=None;job_id=uuid4().hex
+    def _begin_training(self,study,item,job_id):
         with self.store.transaction() as tx:
             self._fence(tx,study)
             current=database_time(tx)
@@ -82,29 +82,40 @@ class ContextStudy:
             job={**item,"id":job_id,"state":"RUNNING","purpose":"CONTEXT_STUDY","family":"contextual","horizon":12,"ts":current.isoformat(),
                  "deadline":(current+timedelta(seconds=self.training_timeout+60)).isoformat(),"auto_promotion":False}
             tx.put("training_jobs",job_id,job)
+
+    def _trained_records(self,job_id):
+        with self.store.transaction(False) as tx:
+            job=tx.get("training_jobs",job_id,{})
+            return job,tx.get("models",job.get("model_id","")),tx.get("backtests",job.get("backtest_id",""))
+
+    def _finish_training(self,job_id):
+        with self.store.transaction() as tx:
+            record=tx.get("training_jobs",job_id,{})
+            if record.get("state")=="RUNNING":
+                record.update(state="FAILED",reason="CONTEXT_TRAINING_FAILED_OR_INTERRUPTED",finished_at=database_time(tx).isoformat());tx.put("training_jobs",job_id,record)
+
+    async def _train(self,study,item):
+        process=None;job_id=uuid4().hex
         try:
+            await asyncio.to_thread(self._begin_training,study,item,job_id)
             process=await asyncio.create_subprocess_exec(sys.executable,"-m","app.retrain","--job-id",job_id,
                 env=training_environment(self.store),stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
             code=await asyncio.wait_for(process.wait(),self.training_timeout)
             await asyncio.to_thread(self._checkpoint,study)
-            job=self.store.read("training_jobs",job_id,{})
+            job,model,report=await asyncio.to_thread(self._trained_records,job_id)
             if code or job.get("state")!="COMPLETE":raise TradingError(job.get("reason","CONTEXT_TRAINING_FAILED"))
-            model=self.store.read("models",job["model_id"]);report=self.store.read("backtests",job["backtest_id"])
             validation=report["validation"];promoted=False
             if validation["passed"] and study["require_context"]:
                 def guard(tx,candidate):
                     self._fence(tx,study)
                     if candidate["id"]!=model["id"]:raise TradingError("CONTEXT_MODEL_CHANGED")
-                promote_paper(self.store,model["id"],study["actor"],guard);promoted=True
+                await asyncio.to_thread(promote_paper,self.store,model["id"],study["actor"],guard);promoted=True
             return {**item,"state":"PAPER_VALIDATED" if promoted else validation["state"],"model_id":model["id"],"backtest_id":report["id"],
                     "validation":validation,"trade_count":report["trade_count"],"net_pnl":report["net_pnl"],"profit_factor":report["profit_factor"],
                     "expectancy_95_interval":report["expectancy_95_interval"],"promoted":promoted,"scope":validation["scope"]}
         finally:
             if process and process.returncode is None:process.kill();await process.wait()
-            with self.store.transaction() as tx:
-                record=tx.get("training_jobs",job_id,{})
-                if record.get("state")=="RUNNING":
-                    record.update(state="FAILED",reason="CONTEXT_TRAINING_FAILED_OR_INTERRUPTED",finished_at=database_time(tx).isoformat());tx.put("training_jobs",job_id,record)
+            await asyncio.to_thread(self._finish_training,job_id)
 
     async def _heartbeat(self,study):
         while True:

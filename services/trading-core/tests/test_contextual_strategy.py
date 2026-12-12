@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
 import math
+import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -223,6 +224,17 @@ class StudyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["results"][0]["reason"],"INSUFFICIENT_CONTEXT_TRAINING_DATA")
         self.assertFalse(result["live_eligible"])
         self.assertEqual(self.store.list("models"),[])
+
+    async def test_waiting_for_training_registration_does_not_block_the_event_loop(self):
+        started=threading.Event();release=threading.Event();observed=[]
+        def database_wait(*args):
+            started.set();observed.append(release.wait(3));raise TradingError("TEST_DATABASE_WAIT_FINISHED")
+        with patch.object(self.study,"_begin_training",side_effect=database_wait):
+            task=asyncio.create_task(self.study._train({},{}))
+            await asyncio.to_thread(started.wait,3)
+            release.set()
+            with self.assertRaisesRegex(TradingError,"TEST_DATABASE_WAIT_FINISHED"):await task
+        self.assertEqual(observed,[True])
 
 
 if __name__=="__main__":unittest.main()

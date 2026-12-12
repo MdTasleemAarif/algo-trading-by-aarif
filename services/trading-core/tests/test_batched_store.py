@@ -66,6 +66,21 @@ class BatchedStoreTests(unittest.TestCase):
         self.assertEqual(len(dataset(self.store,'COINDCX','TESTINR','15m')),100)
         self.assertEqual(self.store.list('candle_revisions'),[])
 
+    def test_verified_repairs_have_bounded_round_trips_and_preserve_raw_evidence(self):
+        start=datetime(2026,1,1,tzinfo=timezone.utc)
+        rows=[{'venue':'COINDCX','instrument_id':'TESTINR','timeframe':'15m','ts':(start+timedelta(minutes=15*i)).isoformat(),'open':'100','high':'101','low':'99','close':'100','volume':'10'} for i in range(500)]
+        import_candles(self.store,rows,'SYNTHETIC_REPLAY','test')
+        repairs=[{**r,'volume':'11'} for r in rows]
+        original=Transaction.sql;queries=[]
+        def observe(tx,query,args=()):queries.append(query);return original(tx,query,args)
+        with patch.object(Transaction,'sql',observe):import_candles(self.store,repairs,'VENUE_BACKFILL','test')
+        self.assertLessEqual(len(queries),5)
+        self.assertEqual(len(self.store.list('candle_revisions')),500)
+        self.assertEqual(len(self.store.list('candle_resolutions')),500)
+        self.assertEqual({r['volume'] for r in self.store.list('candles')},{'10'})
+        self.assertEqual({r['volume'] for r in dataset(self.store,'COINDCX','TESTINR','15m')},{'11'})
+        self.assertTrue(self.store.integrity()['healthy'])
+
     def test_account_snapshot_reads_all_required_collections_in_one_query(self):
         platform=TradingPlatform(self.store)
         original=Transaction.sql;queries=[]
