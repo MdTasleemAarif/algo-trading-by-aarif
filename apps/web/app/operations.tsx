@@ -31,12 +31,15 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
   const [paperCount,setPaperCount]=useState(10);
   const [paperToken,setPaperToken]=useState('');
   const [paperTokenExpiry,setPaperTokenExpiry]=useState('');
+  const [paperTokenKind,setPaperTokenKind]=useState('ANALYTICS');
   const [tokenHealth,setTokenHealth]=useState<Row>({});
+  const [study,setStudy]=useState<Row>({});
   const loaded = useRef(false);
 
   async function refresh() {
-    const [l,w,m]=await Promise.all([api('/live/status'),api('/automation/status'),api('/auth/mfa/status')]);
+    const [l,w,m,s,v]=await Promise.all([api('/live/status'),api('/automation/status'),api('/auth/mfa/status'),api('/research/context-study'),api('/venues/status')]);
     setLive(l);setWorker(w);setMfa(m);
+    setStudy(s);setTokenHealth(v.items?.find((item:Row)=>item.venue==='UPSTOX')??{});
     if (!loaded.current) {
       setEnabled(Boolean(w.configuration?.enabled));
       setWatchlist(JSON.stringify(w.configuration?.watchlist ?? [], null, 2));
@@ -49,8 +52,8 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
-        const status = await api('/automation/status');
-        if (active) setWorker(status);
+        const [status,research] = await Promise.all([api('/automation/status'),api('/research/context-study')]);
+        if (active) {setWorker(status);setStudy(research);}
       } catch (error) { if (active) setError(error instanceof Error ? error.message : 'Automation status unavailable'); }
       if (active) timer = setTimeout(poll, 5000);
     }
@@ -80,14 +83,15 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
       <div className="cardhead"><h2>Automatic paper trading</h2><span className="pill amber">{configuration.enabled ? 'ENABLED' : 'OFF'}</span></div>
       <p>Prepare market history, train a strategy, run a backtest, and start automatic decisions using virtual money. A trade is taken only when the signal and risk checks pass.</p>
       <details className="section"><summary>Renew Upstox PAPER market data access</summary>
-        <p className="small muted">Save a fresh Upstox access token on the backend. This updates PAPER market data only. Ordinary Upstox tokens expire at 03:30 IST; renew before the next stock trading session.</p>
-        <form onSubmit={async e=>{e.preventDefault();try{const saved=await run('/venues/UPSTOX/paper-token',{access_token:paperToken,expires_at:paperTokenExpiry,password,otp});if(saved)setTokenHealth(saved);}finally{setPaperToken('');}}}>
+        <p className="small muted">For unattended PAPER data, use the free one-year Analytics Token from Upstox Developer Apps → Analytics. It cannot place real orders. Ordinary trading tokens expire at 03:30 IST and still need daily renewal.</p>
+        <form onSubmit={async e=>{e.preventDefault();try{const saved=await run('/venues/UPSTOX/paper-token',{access_token:paperToken,expires_at:paperTokenExpiry,credential_kind:paperTokenKind,password,otp});if(saved)setTokenHealth(saved);}finally{setPaperToken('');}}}>
+          <label htmlFor="paper-upstox-kind">Token type</label><select id="paper-upstox-kind" value={paperTokenKind} onChange={e=>setPaperTokenKind(e.target.value)}><option value="ANALYTICS">Analytics — read only, one year</option><option value="DAILY">Trading token — expires daily</option></select>
           <label htmlFor="paper-upstox-token">Upstox access token</label><input id="paper-upstox-token" type="password" autoComplete="off" value={paperToken} onChange={e=>setPaperToken(e.target.value)} required/>
           <label htmlFor="paper-upstox-expiry" className="section">Actual expiry with timezone</label><input id="paper-upstox-expiry" placeholder="YYYY-MM-DDT03:30:00+05:30" value={paperTokenExpiry} onChange={e=>setPaperTokenExpiry(e.target.value)} required/>
           <p className="small muted">Enter your owner password and, when enabled, a fresh authenticator code in the security section below before saving.</p>
           <button disabled={busy||!password||!paperToken||!paperTokenExpiry}>Save PAPER access token</button>
         </form>
-        {tokenHealth.expires_at!=null && <p role="status">PAPER market data access verified. Expires {text(tokenHealth.expires_at)}.</p>}
+        {tokenHealth.expires_at!=null && <p role="status">{text(tokenHealth.credential_kind??'DAILY')} access: {text(tokenHealth.auth_state)}. Expires {text(tokenHealth.expires_at)}.</p>}
       </details>
       <div className="actions">
         <label><input type="checkbox" style={{width:'auto'}} checked={paperCoin} disabled={busy||preparing} onChange={e=>setPaperCoin(e.target.checked)}/> CoinDCX public market data</label>
@@ -115,6 +119,15 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
       <p className="small muted">Signals are ranked by estimated net return, then estimated probability. PAPER position limits: {text(portfolio.max_positions_venue ?? 1)} per market, {text(portfolio.max_positions_total ?? 2)} total; maximum planned open risk {text(portfolio.maximum_open_risk_pct ?? '0.50')}%. Cash reserve, per-trade risk and loss limits can reduce positions further.</p>
       <Records rows={(cycle.outcomes as Row[]|undefined)??[]} fields={['venue','instrument','decision','reason','model_probability_pct','estimated_net_return_pct','selection_rank']}/>
       <details className="section"><summary>Prepared watchlist ({selectedRows.length})</summary><Records rows={selectedRows} fields={['venue','instrument_id','timeframe']}/></details>
+      <details className="section" open={study.state==='RUNNING'}><summary>Context strategy research and validation</summary>
+        <p>Study up to 60 days of verified history for the saved watchlist. The strategy uses trend, support, candle confirmation, volume and higher timeframe alignment, with ATR stops and a minimum 2:1 price target. Tests include chronological holdouts, walk-forward periods and higher costs.</p>
+        <p className="small muted">Starting this study requires validated context for new automatic entries. Existing positions retain their exit protection. A candidate becomes a PAPER strategy only after every historical validation check passes. Failed or inconclusive evidence can mean no trades. Live authorization stays separate.</p>
+        <button disabled={busy||preparing||study.state==='RUNNING'||!password||!selectedRows.length} onClick={()=>run('/research/context-study',{days:60,require_context:true,password,otp})}>Run context study and require validated PAPER strategies</button>
+        <p className="small muted">Use your owner password and fresh authenticator code below. Research continues on the backend after this page closes.</p>
+        {study.state!=null && <p role="status">Study: {text(study.state)}. {text(study.stage)}</p>}
+        <Records rows={((study.results as Row[]|undefined)??[]).map(r=>({...r,blockers:(r.validation as {blockers?:string[]}|undefined)?.blockers?.join(', ')}))} fields={['venue','instrument_id','state','reason','trade_count','net_pnl','profit_factor','blockers']}/>
+        <p className="small muted">P&amp;L here is a historical simulation for an isolated ₹1,000 allocation, after the recorded trading-cost assumptions. It is separate from actual broker profits and combined portfolio results. Historical spreads are assumed; fees and future returns can differ.</p>
+      </details>
       {recoveryRows.length > 0 && <><h3 className="section">Automatic PAPER model recovery</h3><p className="small muted">Changed training history pauses entries while a replacement is trained and backtested. Failed recovery waits before retrying; it cannot approve real trading.</p><Records rows={recoveryRows} fields={['venue','instrument_id','state','stage','reason','retry_at']}/></>}
       <p className="small muted">Virtual capital stays separate from broker balances. Stop, target, freshness, allocation and loss limits remain active. The backend must stay running. An AWS deployment continues when your laptop is off; a local backend stops with your laptop.</p>
     </section>}

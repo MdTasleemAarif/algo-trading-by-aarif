@@ -1,6 +1,6 @@
 # Arixa AI Trading Platform — v5
 
-See the [5 December implementation and live-readiness audit](docs/IMPLEMENTATION_STATUS_2026-12-05.md)
+See the [12 December context strategy and validation audit](docs/IMPLEMENTATION_STATUS_2026-12-12.md)
 for the expanded requirements, tested changes, remaining gaps, manual environment
 fields, and live-mode gates. The expanded specification is not represented as fully
 complete or accepted for real-money execution.
@@ -47,8 +47,15 @@ The background setup discovers affordable INR markets, imports closed 15-minute
 candles, trains and backtests a candidate, selects it for paper use, and enables
 the watchlist. Setup progress, errors, and current decisions are shown on the page.
 CoinDCX public data does not require its private API secret. Selecting Upstox later
-requires a current `UPSTOX_ACCESS_TOKEN`; the local launcher loads only that token
-and its expiry when market-data access is enabled.
+can use a read-only `UPSTOX_ANALYTICS_TOKEN` and its actual
+`UPSTOX_ANALYTICS_TOKEN_EXPIRES_AT`. The local launcher loads these PAPER data
+fields when market-data access is enabled. Ordinary daily tokens remain supported.
+
+For the context strategy family, use **Automation & security → Context strategy
+research and validation**. The authenticated background study collects up to 60
+days of verified history and requires historical acceptance before PAPER
+promotion. Failed evidence can leave the watchlist scanning without entries.
+Progress persists on the backend; a local backend still needs the laptop on.
 
 The worker checks the watchlist approximately every ten seconds after completing
 each cycle. It can return `NO_TRADE` when signal, freshness, spread or risk checks

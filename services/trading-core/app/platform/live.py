@@ -67,7 +67,11 @@ class LiveDeployment:
             if not reports or len(fills) < 200 or (datetime.now(timezone.utc)-aware(min((f["ts"] for f in fills),default=now()))).days < 60:
                 raise TradingError("PAPER_OBSERVATION_REQUIREMENTS_NOT_MET")
             report = sorted(reports,key=lambda r:r["ts"])[-1]
-            if metrics["holdout_samples"] < 200 or metrics["brier"] >= 0.25 or report["trade_count"] < 100 or report["expectancy_95_interval"][0] <= 0 or money(report["max_drawdown_pct"]) > 5:
+            if model.get("artifact",{}).get("feature_pipeline")=="technical-context-2":
+                from app.platform.contextual_research import promotion_evidence
+                promotion_evidence(tx,model)
+            interval=report.get("expectancy_95_interval")
+            if metrics["holdout_samples"] < 200 or metrics["brier"] >= 0.25 or report["trade_count"] < 100 or not interval or interval[0] <= 0 or money(report["max_drawdown_pct"]) > 5:
                 raise TradingError("ECONOMIC_ACCEPTANCE_GATES_FAILED")
             model.update(status="APPROVED_CHAMPION",live_eligible=True,approved_by=actor,approved_at=now(),live_report_id=report["id"])
             tx.put("models",model_id,model)
@@ -109,6 +113,9 @@ class LiveDeployment:
         if not rows or (datetime.now(timezone.utc)-aware(rows[-1]["available_at"])).total_seconds() > TIMEFRAMES[timeframe]*2:
             raise TradingError("STALE_FEATURES")
         prediction = model_predict(model,rows)
+        contextual=model.get("artifact",{}).get("feature_pipeline")=="technical-context-2"
+        if contextual and not prediction["context"]["entry_confirmed"]:
+            return {"decision":"NO_TRADE","reason":prediction["context"]["blockers"][0],"prediction":prediction}
         policy = self.store.read("configuration","risk")
         signal = validate_signal(prediction,policy)
         if "INVALID_MODEL_OUTPUT" in signal["blockers"]:
@@ -126,6 +133,13 @@ class LiveDeployment:
         tick = money(info["tick_size"])
         price = floor_step(money(quote["ask"])*Decimal("1.001"),tick)+tick
         stop = floor_step(price*Decimal("0.995"),tick)
+        target=floor_step(price*Decimal("1.01"),tick)
+        if contextual:
+            from app.platform.strategy_context import exit_plan
+            from app.platform.contextual_research import promotion_evidence
+            with self.store.transaction(False) as tx:promotion_evidence(tx,model)
+            context_plan=exit_plan(prediction["context"],price,tick,policy,model["artifact"]["context_parameters"])
+            stop,target=money(context_plan["stop_price"]),money(context_plan["target_price"])
         stop_limit = floor_step(stop*Decimal("0.995"),tick)
         budget = min(money(activation["allocation"]),money(account["available_cash"]))
         rate = money(costs["fee_bps"])/10000
@@ -142,7 +156,14 @@ class LiveDeployment:
         qty=money(execution["quantity"]);price=money(execution["limit_price"])
         port = VenueBrokerPort(self.venues.adapter(venue),self.store)
         try:
-            plan = {"venue":venue,"instrument_id":instrument,"request_id":f'{model["id"]}:{rows[-1]["ts"]}',"quantity":str(qty),"price":str(price),"stop_price":str(stop),"stop_limit":str(stop_limit),"target_price":str(floor_step(price*Decimal("1.01"),tick)),"model_id":model["id"],"model_hash":model["artifact_sha256"],"metadata_version":info["version"],"policy_version":policy["version"],"expires_at":(datetime.now(timezone.utc)+timedelta(seconds=10)).isoformat()}
+            if contextual:
+                context_plan=exit_plan(prediction["context"],price,tick,policy,model["artifact"]["context_parameters"])
+                stop,target=money(context_plan["stop_price"]),money(context_plan["target_price"])
+                stop_limit=floor_step(stop*Decimal(".995"),tick)
+            else:
+                target=floor_step(price*Decimal("1.01"),tick)
+            plan = {"venue":venue,"instrument_id":instrument,"request_id":f'{model["id"]}:{rows[-1]["ts"]}',"quantity":str(qty),"price":str(price),"stop_price":str(stop),"stop_limit":str(stop_limit),"target_price":str(target),"model_id":model["id"],"model_hash":model["artifact_sha256"],"metadata_version":info["version"],"policy_version":policy["version"],"expires_at":(datetime.now(timezone.utc)+timedelta(seconds=10)).isoformat()}
+            if contextual:plan["maximum_holding_seconds"]=min(model["artifact"]["context_parameters"]["maximum_holding_bars"]*TIMEFRAMES[timeframe],float(policy["max_holding_hours"])*3600)
             plan.update(execution_model_id=execution["model_id"],entry_wait_seconds=execution["entry_wait_seconds"])
             result = ProtectionSupervisor(self.platform,port).enqueue(plan,actor)
             with self.store.transaction() as tx:

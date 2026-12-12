@@ -111,8 +111,78 @@ class PaperCredentialTests(unittest.TestCase):
         with patch.dict(os.environ, {"UPSTOX_ACCESS_TOKEN":"old-env-token"}):
             self.assertEqual(VenueService(self.app.state.platform).upstox_credential()["token"], "")
 
+    def test_annual_analytics_is_encrypted_preferred_and_never_a_live_token(self):
+        expiry=(datetime.now(timezone.utc)+timedelta(days=360)).isoformat()
+        self.assertEqual(self.post().status_code,200)
+        response=self.post(credential_kind="ANALYTICS",expires_at=expiry)
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.json()["renewal_policy"],"ANNUAL")
+        saved=self.store.read("paper_credentials","UPSTOX_ANALYTICS")
+        self.assertNotIn(TOKEN,json.dumps(saved))
+        self.assertNotIn(TOKEN,json.dumps(self.store.list("audit")))
+        with patch.dict(os.environ,{"UPSTOX_ANALYTICS_TOKEN":"environment-analytics-token"}):
+            self.assertEqual(upstox_credential(self.app.state.platform)["token"],TOKEN)
+            self.assertEqual(VenueService(self.app.state.platform).upstox_credential()["credential_kind"],"ANALYTICS")
+        self.app.state.platform.mode=Mode.LIVE
+        with patch.dict(os.environ,{"UPSTOX_ACCESS_TOKEN":"daily-trading-token"}):
+            credential=VenueService(self.app.state.platform).upstox_credential()
+            self.assertEqual(credential["credential_kind"],"DAILY")
+            self.assertEqual(credential["token"],"daily-trading-token")
+        self.assertEqual(self.post(credential_kind="ANALYTICS",expires_at=expiry).status_code,409)
+
+    def test_analytics_expiry_invalid_or_rejected_credentials_never_replace(self):
+        expiry=(datetime.now(timezone.utc)+timedelta(days=360)).isoformat()
+        self.assertEqual(self.post(credential_kind="ANALYTICS",expires_at=expiry).status_code,200)
+        saved=self.store.read("paper_credentials","UPSTOX_ANALYTICS")
+        too_late=(datetime.now(timezone.utc)+timedelta(days=367)).isoformat()
+        self.assertEqual(self.post(credential_kind="ANALYTICS",expires_at=too_late).status_code,409)
+        with patch.object(UpstoxAdapter,"health",new=AsyncMock(return_value={"healthy":False})):
+            response=self.client.post(self.path,headers=self.headers,json={**self.payload,"credential_kind":"ANALYTICS","expires_at":expiry})
+            self.assertEqual(response.status_code,409)
+        self.assertEqual(self.store.read("paper_credentials","UPSTOX_ANALYTICS"),saved)
+        self.assertEqual(self.client.get("/records/paper_credentials").status_code,404)
+
+    def test_analytics_environment_requires_future_expiry_and_is_paper_only(self):
+        expiry=(datetime.now(timezone.utc)+timedelta(days=300)).isoformat()
+        with patch.dict(os.environ,{"UPSTOX_ANALYTICS_TOKEN":TOKEN,"UPSTOX_ANALYTICS_TOKEN_EXPIRES_AT":expiry}):
+            credential=upstox_credential(self.app.state.platform)
+            self.assertEqual(credential["token"],TOKEN)
+            self.assertEqual(credential["credential_kind"],"ANALYTICS")
+        with patch.dict(os.environ,{"UPSTOX_ANALYTICS_TOKEN":TOKEN,"UPSTOX_ANALYTICS_TOKEN_EXPIRES_AT":""}):
+            self.assertEqual(upstox_credential(self.app.state.platform)["token"],"")
+
+    def test_context_study_requires_owner_csrf_and_reauthentication(self):
+        path="/research/context-study";body={"password":PASSWORD,"days":60,"require_context":True}
+        self.assertEqual(self.client.post(path,json=body).status_code,403)
+        self.assertEqual(self.client.post(path,headers=self.headers,json={**body,"password":"incorrect"}).status_code,403)
+        self.assertEqual(self.client.post(path,headers=self.headers,json=body).status_code,409)
+        self.assertEqual(self.client.get(path).json(),{})
+        self.assertEqual(self.client.post(path,headers=self.headers,json={**body,"days":61}).status_code,422)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get(path).status_code,401)
+
 
 class PaperMarketDataTests(unittest.IsolatedAsyncioTestCase):
+    async def test_analytics_health_uses_quotes_and_never_profile_or_static_ip(self):
+        calls=[]
+        def handle(request):
+            calls.append((request.method,request.url.path))
+            return httpx.Response(200,json={"data":{"NSE_EQ:TEST":{"last_price":100}}})
+        adapter=UpstoxAdapter(TOKEN,market_data_only=True)
+        await adapter.close()
+        adapter.client=httpx.AsyncClient(transport=httpx.MockTransport(handle))
+        try:
+            health=await adapter.health()
+            self.assertTrue(health["healthy"])
+            self.assertFalse(health["account_auth_verified"])
+            self.assertEqual(calls,[("GET","/v3/market-quote/quotes")])
+            with self.assertRaisesRegex(PermissionError,"MARKET_DATA_CREDENTIAL_CANNOT_TRADE"):
+                await adapter.place_order(None)
+            with self.assertRaisesRegex(PermissionError,"MARKET_DATA_CREDENTIAL_CANNOT_TRADE"):
+                await adapter.cancel_order("test")
+            self.assertEqual(len(calls),1)
+        finally:await adapter.close()
+
     async def test_streaming_subscribes_ten_per_market_instead_of_first_ten_total(self):
         import asyncio
         from app.platform.feed_manager import FeedManager

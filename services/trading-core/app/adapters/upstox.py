@@ -19,9 +19,10 @@ class UpstoxAdapter(TradingVenueAdapter):
     BASE_URL = "https://api.upstox.com"
     HFT_BASE_URL = "https://api-hft.upstox.com"
 
-    def __init__(self, access_token: str, algo_name: str = "", timeout: float = 10.0) -> None:
+    def __init__(self, access_token: str, algo_name: str = "", timeout: float = 10.0, *, market_data_only: bool = False) -> None:
         self.access_token = access_token
         self.algo_name = algo_name
+        self.market_data_only = market_data_only
         self.client = httpx.AsyncClient(timeout=timeout)
 
     def _headers(self) -> dict[str, str]:
@@ -37,6 +38,12 @@ class UpstoxAdapter(TradingVenueAdapter):
         if not self.access_token:
             return {"venue": self.venue.value, "healthy": False, "reason": "missing_access_token"}
         try:
+            if self.market_data_only:
+                # Analytics tokens do not need account/profile access to read data.
+                quotes = await self.full_quotes(["NSE_EQ|INE002A01018"])
+                valid = any(Decimal(str(q.get("last_price",0))) > 0 for q in quotes.values())
+                return {"venue": self.venue.value, "healthy": valid, "status_code": 200,
+                        "verified_endpoint":"MARKET_QUOTES", "account_auth_verified":False}
             response = await self.client.get(f"{self.BASE_URL}/v2/user/profile", headers=self._headers())
             return {"venue": self.venue.value, "healthy": response.is_success, "status_code": response.status_code}
         except Exception as exc:
@@ -64,6 +71,8 @@ class UpstoxAdapter(TradingVenueAdapter):
         }
 
     async def place_order(self, plan: OrderPlan) -> OrderResult:
+        if self.market_data_only:
+            raise PermissionError("MARKET_DATA_CREDENTIAL_CANNOT_TRADE")
         self.require_mutation_authority("place", plan.client_order_id)
         if not self.algo_name:
             raise PermissionError("UPSTOX_ALGO_NAME_REQUIRED")
@@ -92,6 +101,8 @@ class UpstoxAdapter(TradingVenueAdapter):
         return OrderResult(plan.internal_order_id, plan.client_order_id, venue_order_id, OrderStatus.SUBMITTED, raw)
 
     async def cancel_order(self, venue_order_id: str, client_order_id: str | None = None) -> dict[str, Any]:
+        if self.market_data_only:
+            raise PermissionError("MARKET_DATA_CREDENTIAL_CANNOT_TRADE")
         self.require_mutation_authority("cancel", client_order_id or venue_order_id)
         if not self.algo_name:
             raise PermissionError("UPSTOX_ALGO_NAME_REQUIRED")

@@ -47,7 +47,7 @@ def paper_data_settings(root: Path, node: str) -> dict:
     script = """
       import {readFileSync} from 'node:fs'; import {parseEnv} from 'node:util';
       const s=parseEnv(readFileSync('.env','utf8').replace(/^\\uFEFF/,''));
-      console.log(JSON.stringify(Object.fromEntries(['PAPER_MARKET_DATA_ENABLED','UPSTOX_ACCESS_TOKEN','UPSTOX_TOKEN_EXPIRES_AT'].map(k=>[k,s[k]]))));
+      console.log(JSON.stringify(Object.fromEntries(['PAPER_MARKET_DATA_ENABLED','UPSTOX_ACCESS_TOKEN','UPSTOX_TOKEN_EXPIRES_AT','UPSTOX_ANALYTICS_TOKEN','UPSTOX_ANALYTICS_TOKEN_EXPIRES_AT'].map(k=>[k,s[k]]))));
     """
     result = subprocess.run([node, "--input-type=module", "-e", script], cwd=root, capture_output=True, text=True, encoding="utf-8")
     if result.returncode:
@@ -90,7 +90,7 @@ def local_environment(root: Path, settings: dict, *, port: int = 3000,
     enabled = str(data.get("PAPER_MARKET_DATA_ENABLED", "false")).lower() == "true"
     env["PAPER_MARKET_DATA_ENABLED"] = str(enabled).lower()
     if enabled:
-        for name in ("UPSTOX_ACCESS_TOKEN", "UPSTOX_TOKEN_EXPIRES_AT"):
+        for name in ("UPSTOX_ACCESS_TOKEN", "UPSTOX_TOKEN_EXPIRES_AT", "UPSTOX_ANALYTICS_TOKEN", "UPSTOX_ANALYTICS_TOKEN_EXPIRES_AT"):
             if data.get(name):
                 env[name] = data[name]
     return env

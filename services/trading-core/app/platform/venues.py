@@ -37,7 +37,7 @@ class VenueService:
     def adapter(self, venue: str):
         if venue == "UPSTOX":
             credential = self.upstox_credential()
-            return UpstoxAdapter(credential["token"], os.getenv("UPSTOX_ALGO_NAME", ""))
+            return UpstoxAdapter(credential["token"], os.getenv("UPSTOX_ALGO_NAME", ""),market_data_only=credential.get("credential_kind")=="ANALYTICS")
         if venue == "COINDCX":
             return CoinDCXAdapter(os.getenv("COINDCX_API_KEY", ""), os.getenv("COINDCX_API_SECRET", ""))
         raise TradingError("INVALID_VENUE")
@@ -45,7 +45,7 @@ class VenueService:
     def upstox_credential(self):
         from app.platform.paper_credentials import upstox_credential
         return upstox_credential(self.platform) or {"token": os.getenv("UPSTOX_ACCESS_TOKEN", ""),
-            "expires_at": os.getenv("UPSTOX_TOKEN_EXPIRES_AT", ""), "source": "SERVER_ENVIRONMENT"}
+            "expires_at": os.getenv("UPSTOX_TOKEN_EXPIRES_AT", ""), "source": "SERVER_ENVIRONMENT","credential_kind":"DAILY"}
 
     async def throttle(self, venue: str) -> None:
         loop=asyncio.get_running_loop()
@@ -70,10 +70,12 @@ class VenueService:
                 health["auth_state"] = "AUTH_EXPIRED" if expiry and aware(expiry) <= datetime.now(timezone.utc) else "AUTH_REQUIRED" if not credential["token"] else "AUTH_REJECTED" if not health.get("healthy") else "AUTH_EXPIRY_UNVERIFIED" if not expiry else "AUTH_VALID"
                 health["expires_at"] = expiry or None
                 health["credential_source"] = credential["source"]
+                health["credential_kind"] = credential.get("credential_kind","DAILY")
+                health["renewal_policy"] = "ANNUAL" if health["credential_kind"]=="ANALYTICS" else "DAILY"
                 health["static_ip_configured"] = bool(configured_ip)
                 health["algo_name_configured"] = bool(os.getenv("UPSTOX_ALGO_NAME", "").strip())
                 health["static_ip_registration_state"] = "UNVERIFIED"
-                if health.get("healthy") and configured_ip:
+                if health.get("healthy") and configured_ip and credential.get("credential_kind")!="ANALYTICS":
                     try:
                         registered = await adapter.static_ips()
                         allowed = {str(value).strip() for value in (registered.get("primary_ip"), registered.get("secondary_ip")) if value}

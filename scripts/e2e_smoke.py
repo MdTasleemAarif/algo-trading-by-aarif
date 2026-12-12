@@ -47,6 +47,12 @@ def main():
         # so retain the configured internal ports. The public web port can be
         # isolated dynamically (port 3000 is commonly occupied by other apps).
         core_port, api_port = 8000, 3001
+        manifest=json.loads((standalone/".next/routes-manifest.json").read_text(encoding="utf-8"))
+        rewrites=manifest.get("rewrites",{})
+        rules=rewrites if isinstance(rewrites,list) else [rule for group in rewrites.values() for rule in group]
+        proxy=next((rule for rule in rules if rule.get("source")=="/api/:path*"),{})
+        if proxy.get("destination")!=f"http://127.0.0.1:{api_port}/:path*":
+            raise RuntimeError("E2E requires a local API build. Set CORE_API_URL=http://127.0.0.1:3001 before npm run build:web")
         web_port = free_tcp_port()
         while web_port in {core_port, api_port}:
             web_port = free_tcp_port()

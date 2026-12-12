@@ -28,6 +28,10 @@ async def schedule_training(store):
         key=f'{item["venue"]}:{item["instrument_id"]}:{item.get("timeframe","15m")}'
         current=datetime.now(timezone.utc)
         with store.transaction() as tx:
+            study=tx.get("context_studies","latest",{})
+            lease=tx.get("service_leases","CONTEXT_STUDY",{})
+            if study.get("state")=="RUNNING" and lease.get("expires_at") and aware(lease["expires_at"])>current:
+                return {"enabled":True,"reason":"CONTEXT_STUDY_IN_PROGRESS"}
             schedule=tx.get("training_schedule",key,{})
             if schedule.get("next_at") and aware(schedule["next_at"]) > current:
                 continue

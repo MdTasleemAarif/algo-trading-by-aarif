@@ -209,6 +209,9 @@ def block_interval(values: np.ndarray, seed: int = 42) -> list[float]:
 
 
 def train(store: Store, venue: str, instrument: str, timeframe: str, horizon: int, actor: str, family: str = "linear") -> dict:
+    if family=="contextual":
+        from app.platform.contextual_research import train_contextual
+        return train_contextual(store,venue,instrument,timeframe,horizon,actor)
     rows = dataset(store, venue, instrument, timeframe)
     if len(rows)>10000:
         raise TradingError("TRAINING_RESOURCE_BUDGET_EXCEEDED")
@@ -270,8 +273,16 @@ def model_predict(model: dict, rows: list[dict]) -> dict:
         raise TradingError("MODEL_CHECKSUM_MISMATCH")
     if len(rows) < 40:
         raise TradingError("INSUFFICIENT_FEATURE_HISTORY")
-    values = compute_features([candle(r) for r in rows[-40:]]).values
     artifact = model["artifact"]
+    contextual=None
+    if artifact.get("feature_pipeline")=="technical-context-2":
+        from app.platform.strategy_context import context,parameter_hash
+        if parameter_hash(artifact["context_parameters"])!=artifact.get("context_parameter_hash"):
+            raise TradingError("CONTEXT_PARAMETERS_CHANGED")
+        contextual=context(rows,model["timeframe"],artifact["context_parameters"],rows[-1]["available_at"])
+        values=contextual["features"]
+    else:
+        values = compute_features([candle(r) for r in rows[-40:]]).values
     x = np.asarray([[values[n] for n in artifact["features"]]], dtype=float)
     scaled = np.abs((x[0] - np.asarray(artifact["mean"])) / np.asarray(artifact["scale"]))
     probability, expected = infer(artifact, x)
@@ -284,7 +295,9 @@ def model_predict(model: dict, rows: list[dict]) -> dict:
     if artifact.get("calibration_return_radius_pct") is not None:
         radius=artifact["calibration_return_radius_pct"]
         specialists.update(return_band_pct=[float(expected[0]-radius),float(expected[0]+radius)],downside_return_pct=float(min(0,expected[0]-radius)),absolute_return_pct=float(abs(expected[0])+radius),band_status=ensemble_uncertainty["band_status"])
-    return {"model_id": model["id"], "probability_net_positive": float(probability[0]), "expected_net_return_pct": float(expected[0]), "ood": bool(np.any(scaled > 8) or ensemble_uncertainty["abstain"]),"uncertainty":ensemble_uncertainty,"family":artifact.get("family","LINEAR_V1"),"drift_max_standard_deviations":float(scaled.max()),"specialists":specialists, "features": values, "event": artifact["output"], "horizon_bars": artifact["horizon"], "data_cutoff": rows[-1]["available_at"], "cost_assumption_pct":model.get("metrics",{}).get("cost_assumption_pct"), "calibrated_on": "chronological calibration slice; future reliability unproven"}
+    result={"model_id": model["id"], "probability_net_positive": float(probability[0]), "expected_net_return_pct": float(expected[0]), "ood": bool(np.any(scaled > 8) or ensemble_uncertainty["abstain"]),"uncertainty":ensemble_uncertainty,"family":artifact.get("family","LINEAR_V1"),"drift_max_standard_deviations":float(scaled.max()),"specialists":specialists, "features": values, "event": artifact["output"], "horizon_bars": artifact["horizon"], "data_cutoff": rows[-1]["available_at"], "cost_assumption_pct":model.get("metrics",{}).get("cost_assumption_pct"), "calibrated_on": "chronological calibration slice; future reliability unproven"}
+    if contextual:result["context"]=contextual["summary"]
+    return result
 
 
 def backtest(store: Store, venue: str, instrument: str, timeframe: str, actor: str, model_id: str | None = None) -> dict:
@@ -303,6 +316,9 @@ def backtest(store: Store, venue: str, instrument: str, timeframe: str, actor: s
     model = store.read("models", model_id) if model_id else None
     if model_id and (not model or model["venue"] != venue or model["instrument_id"] != instrument or model["timeframe"] != timeframe):
         raise TradingError("MODEL_DATASET_MISMATCH")
+    if model and model.get("artifact",{}).get("feature_pipeline")=="technical-context-2":
+        from app.platform.contextual_research import backtest_contextual
+        return backtest_contextual(store,model,rows,info,policy,costs,actor)
     evaluation_start = aware(model["metrics"]["holdout_start_ts"]) if model else None
     stop_new = False
     peak, max_dd = cash, Decimal("0")
@@ -374,7 +390,7 @@ ZERO = Decimal("0")
 def promote_paper(store: Store, model_id: str, actor: str, guard=None) -> dict:
     invalidated = False
     with store.transaction() as tx:
-        tx.prefetch(("models","candles","candle_resolutions","candle_revisions"))
+        tx.prefetch(("models","candles","candle_resolutions","candle_revisions","backtests","configuration","costs"))
         model = tx.get("models", model_id)
         if not model:
             raise TradingError("MODEL_NOT_FOUND")
@@ -392,6 +408,10 @@ def promote_paper(store: Store, model_id: str, actor: str, guard=None) -> dict:
             tx.put("models", model_id, model)
             tx.event(actor, "PAPER_PROMOTION_DATA_CHANGED", {"id":model_id})
         else:
+            if model.get("artifact",{}).get("feature_pipeline")=="technical-context-2":
+                from app.platform.contextual_research import promotion_evidence
+                report=promotion_evidence(tx,model,rows)
+                model["validation_report_id"]=report["id"]
             if guard:
                 guard(tx, model)
             for old in tx.all("models"):

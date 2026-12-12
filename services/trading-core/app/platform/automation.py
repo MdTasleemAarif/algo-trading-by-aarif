@@ -37,6 +37,7 @@ class AutomationWorker:
         self.async_loop=None;self.run_lock=None;self.monitor_lock=None;self.stop_event=None
         self.task=None;self.monitor_task=None
         self._history_cache={};self._model_cache={}
+        self._history_limits={}
         self._cycle_epoch=None
         self._cycle_lease_failed=False
 
@@ -101,12 +102,23 @@ class AutomationWorker:
 
     def _snapshot(self,watchlist):
         with self.store.transaction(False) as tx:
-            tx.prefetch(("configuration","news","news_extractions","market_sessions","candle_generations"))
+            tx.prefetch(("configuration","news","news_extractions","market_sessions","candle_generations","costs"))
             wanted={identity(item) for item in watchlist}
+            headers=[m for m in tx.model_headers() if identity(m) in wanted]
+            for header in headers:
+                if header["id"] not in self._model_cache:self._model_cache[header["id"]]=tx.get("models",header["id"])
+            self._model_cache={h["id"]:{**self._model_cache[h["id"]],**h} for h in headers}
+            advanced=tx.get("configuration","contextual",{"enabled":False})
+            limits={identity(item):240 if advanced.get("enabled") else 60 for item in watchlist}
+            for model in self._model_cache.values():
+                if model.get("artifact",{}).get("feature_pipeline")=="technical-context-2":
+                    limits[identity(model)]=int(model["artifact"]["context_parameters"]["lookback"])
             generations={identity(item):tx.get("candle_generations",":".join(identity(item)),{}).get("version",0) for item in watchlist}
-            changed=[item for item in watchlist if self._history_cache.get(identity(item),(None,None))[0]!=generations[identity(item)]]
+            changed=[item for item in watchlist if self._history_cache.get(identity(item),(None,None))[0]!=generations[identity(item)] or self._history_limits.get(identity(item),0)<limits[identity(item)]]
             if changed:
-                rows=tx.recent_candles(changed,60)
+                rows=[]
+                for limit in sorted({limits[identity(item)] for item in changed}):
+                    rows.extend(tx.recent_candles([item for item in changed if limits[identity(item)]==limit],limit))
                 tx.prefetch(("candle_resolutions","candle_revisions"))
                 # Use the same verified resolution rules as research datasets.
                 resolutions={r["key"]:r["revision_key"] for r in tx.all("candle_resolutions")}
@@ -115,14 +127,13 @@ class AutomationWorker:
                 for row in rows:
                     key=f'{row["venue"]}:{row["instrument_id"]}:{row["timeframe"]}:{row["ts"]}'
                     histories[identity(row)].append(revisions.get(resolutions.get(key),row))
-                for key,history in histories.items():self._history_cache[key]=(generations[key],sorted(history,key=lambda r:r["ts"]))
+                for key,history in histories.items():
+                    self._history_cache[key]=(generations[key],sorted(history,key=lambda r:r["ts"]))
+                    self._history_limits[key]=limits[key]
             self._history_cache={key:value for key,value in self._history_cache.items() if key in wanted}
-            headers=[m for m in tx.model_headers() if identity(m) in wanted]
-            for header in headers:
-                if header["id"] not in self._model_cache:self._model_cache[header["id"]]=tx.get("models",header["id"])
-            self._model_cache={h["id"]:{**self._model_cache[h["id"]],**h} for h in headers}
+            self._history_limits={key:value for key,value in self._history_limits.items() if key in wanted}
             return {"histories":{key:value[1] for key,value in self._history_cache.items()},"models":list(self._model_cache.values()),"policy":tx.get("configuration","risk"),
-                "generations":generations,
+                "generations":generations,"contextual":advanced,"costs":{venue:tx.get("costs",venue) for venue in {item["venue"] for item in watchlist}},
                 "news":tx.all("news"),"news_extractions":tx.all("news_extractions"),
                 "session":tx.get("market_sessions",datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat(),{})}
 
@@ -142,6 +153,12 @@ class AutomationWorker:
         if venue=="COINDCX" and any((aware(b["ts"])-aware(a["ts"])).total_seconds()!=TIMEFRAMES[timeframe] for a,b in zip(window,window[1:])):
             return {**result,"reason":"MISSING_OR_DUPLICATE_CANDLES"}
         request_id=f'{model["id"]}:{rows[-1]["ts"]}'
+        contextual=model.get("artifact",{}).get("feature_pipeline")=="technical-context-2"
+        if snapshot.get("contextual",{}).get("enabled") and not contextual:
+            from app.platform.strategy_context import context
+            try:details=context(rows,timeframe)["summary"]
+            except TradingError as error:return {**result,"reason":error.code}
+            return {**result,"reason":"CONTEXTUAL_MODEL_REQUIRED","context":details}
         prediction=model_predict(model,rows)
         signal=validate_signal(prediction,snapshot["policy"])
         if "INVALID_MODEL_OUTPUT" in signal["blockers"]:raise TradingError("INVALID_MODEL_OUTPUT")
@@ -149,6 +166,14 @@ class AutomationWorker:
         result.update(prediction=prediction,signal_validation=signal,model_probability_pct=round(prediction["probability_net_positive"]*100,2),
                       estimated_net_return_pct=prediction["expected_net_return_pct"],model_id=model["id"],request_id=request_id,
                       candle_generation=snapshot["generations"][identity(item)])
+        if contextual:
+            result.update(context=prediction["context"],context_parameters=model["artifact"]["context_parameters"],historical_validation=model["metrics"].get("validation"))
+            if not prediction["context"]["entry_confirmed"]:
+                return {**result,"reason":prediction["context"]["blockers"][0]}
+            if not model.get("validation_report_id") or not model.get("metrics",{}).get("validation",{}).get("passed"):
+                return {**result,"reason":"CONTEXT_STRATEGY_NOT_VALIDATED"}
+            if model.get("research_policy")!=snapshot["policy"] or model.get("research_costs")!=snapshot.get("costs",{}).get(venue):
+                return {**result,"reason":"CONTEXT_RESEARCH_ASSUMPTIONS_CHANGED"}
         if news["blocked"]:return {**result,**news}
         return {**result,"decision":"SIGNAL_ELIGIBLE" if signal["eligible"] else "NO_TRADE","reason":"SIGNAL_CHECKS_PASSED" if signal["eligible"] else "NO_VALIDATED_EDGE"}
 
@@ -178,7 +203,12 @@ class AutomationWorker:
         from app.platform.execution_learning import advise
         execution=await asyncio.to_thread(advise,self.store,venue,instrument,quote,Decimal("1000")/price,price)
         if execution["reject"]:return {**outcome,"decision":"NO_TRADE","reason":execution["reason"]}
-        price=money(execution["limit_price"]);stop=floor_step(price*Decimal("0.995"),tick);target=floor_step(price*Decimal("1.01"),tick)
+        price=money(execution["limit_price"])
+        if outcome.get("context"):
+            from app.platform.strategy_context import exit_plan
+            plan=exit_plan(outcome["context"],price,tick,self.store.read("configuration","risk"),outcome["context_parameters"])
+            stop,target=money(plan["stop_price"]),money(plan["target_price"])
+        else:stop=floor_step(price*Decimal("0.995"),tick);target=floor_step(price*Decimal("1.01"),tick)
         if not 0<stop<price<target:return {**outcome,"decision":"NO_TRADE","reason":"TICK_SIZE_TOO_LARGE_FOR_STOP"}
         def guard(tx):
             self._cycle_fence(tx)
@@ -193,9 +223,16 @@ class AutomationWorker:
             cutoff=aware(outcome["prediction"]["data_cutoff"])
             if (datetime.now(timezone.utc)-cutoff).total_seconds()>TIMEFRAMES[item.get("timeframe","15m")]*2:
                 raise TradingError("STALE_FEATURES")
+            if outcome.get("context"):
+                from app.platform.contextual_research import promotion_evidence
+                model=tx.get("models",outcome["model_id"])
+                if not model or model.get("artifact",{}).get("context_parameter_hash")!=outcome["context"]["parameter_hash"]:
+                    raise TradingError("CONTEXT_PARAMETERS_CHANGED")
+                report=promotion_evidence(tx,model)
+                if report["id"]!=model.get("validation_report_id"):raise TradingError("CONTEXT_STRATEGY_NOT_VALIDATED")
         order=await asyncio.to_thread(self.platform.request_entry,{"venue":venue,"instrument_id":instrument,"request_id":outcome["request_id"],
             "limit_price":str(price),"quantity":execution["quantity"],"stop_price":str(stop),"target_price":str(target),
-            "strategy_version":"ranked-paper-model-thresholds-2","model_version":outcome["model_id"]},"automation",guard)
+            "strategy_version":outcome["context"]["strategy"] if outcome.get("context") else "ranked-paper-model-thresholds-2","model_version":outcome["model_id"]},"automation",guard)
         return {**outcome,**order,"decision":order.get("decision",order.get("status","NO_TRADE")),"reason":order.get("reason","RISK_APPROVED")}
 
     def _save(self,report):

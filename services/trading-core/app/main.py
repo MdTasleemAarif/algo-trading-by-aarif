@@ -43,6 +43,7 @@ class PaperTokenRequest(Strict):
     expires_at: str = Field(min_length=20, max_length=40)
     password: SecretStr = Field(min_length=1, max_length=1024)
     otp: str = Field(default="", max_length=6)
+    credential_kind: Literal["DAILY","ANALYTICS"] = "DAILY"
 
 
 class InstrumentRequest(Strict):
@@ -104,7 +105,7 @@ class ResearchRequest(Strict):
     timeframe: Literal["1m", "3m", "5m", "15m", "30m", "1h", "4h", "1d"] = "15m"
     horizon: int = Field(default=5, ge=1, le=100)
     model_id: str | None = None
-    family: Literal["linear","ensemble"] = "linear"
+    family: Literal["linear","ensemble","contextual"] = "linear"
 
 
 class BackfillRequest(Strict):
@@ -131,6 +132,13 @@ class AutomationRequest(Strict):
 class PaperSetupRequest(Strict):
     venues: list[VenueName] = Field(default_factory=lambda: ["COINDCX"], min_length=1, max_length=2)
     limit_per_venue: int = Field(default=1, ge=1, le=10)
+
+
+class ContextStudyRequest(Strict):
+    days: int = Field(default=60, ge=7, le=60)
+    require_context: bool = True
+    password: SecretStr = Field(min_length=1, max_length=1024)
+    otp: str = Field(default="", max_length=6)
 
 
 class ModeRequest(Strict):
@@ -201,6 +209,8 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
     paper_setup = PaperSetup(platform, venues)
     from app.platform.feed_manager import FeedManager
     feeds=FeedManager(platform,venues)
+    from app.platform.context_study import ContextStudy
+    context_study=ContextStudy(platform,venues)
 
     @asynccontextmanager
     async def lifespan(application):
@@ -212,6 +222,7 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
             yield
         finally:
             try:
+                await context_study.stop()
                 await paper_setup.stop()
                 await worker.stop()
                 await feeds.stop()
@@ -429,6 +440,16 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
     def training(body: ResearchRequest, user=Depends(owner)):
         return train(storage, body.venue, body.instrument_id, body.timeframe, body.horizon, user["username"],body.family)
 
+    @app.get("/research/context-study")
+    def context_study_status(user=Depends(owner)):
+        return context_study.status()
+
+    @app.post("/research/context-study", status_code=202)
+    async def start_context_study(body: ContextStudyRequest, user=Depends(owner)):
+        if not auth.reauthenticate(user["username"],body.password.get_secret_value(),body.otp):
+            raise HTTPException(403,"Reauthentication failed")
+        return await context_study.start(body.days,body.require_context,user["username"])
+
     @app.post("/models/{model_id}/promote-paper")
     def promote(model_id: str, user=Depends(owner)):
         return promote_paper(storage, model_id, user["username"])
@@ -454,7 +475,7 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
         if not auth.reauthenticate(user["username"], body.password.get_secret_value(), body.otp):
             raise HTTPException(403, "Reauthentication failed")
         from app.platform.paper_credentials import save_upstox_token
-        return await save_upstox_token(platform, body.access_token.get_secret_value(), body.expires_at, user["username"])
+        return await save_upstox_token(platform, body.access_token.get_secret_value(), body.expires_at, user["username"], body.credential_kind)
 
     @app.post("/venues/{venue}/sync")
     async def venue_sync(venue: VenueName, user=Depends(owner)):

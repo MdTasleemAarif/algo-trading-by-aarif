@@ -97,6 +97,7 @@ export default function Advanced({ api, instruments }: { api: Api; instruments: 
           <div><label htmlFor="advanced-timeframe">Timeframe</label><input id="advanced-timeframe" value={timeframe} onChange={event => setTimeframe(event.target.value)}/></div>
         </div>
         <div className="actions section"><button disabled={busy} onClick={() => run('/models/train', { venue, instrument_id: instrument, timeframe, horizon: 5, family: 'ensemble' })}>Train neural ensemble</button><button disabled={busy} onClick={() => run('/backtests', { venue, instrument_id: instrument, timeframe })}>Backtest current candidate</button></div>
+        <p className="small muted">For context strategies, use the background study under Operations. It collects history, trains and validates each candidate without keeping this page open.</p>
         <h3 className="section">Recent model registry</h3><Records rows={models} fields={['venue', 'family', 'status', 'metrics']}/>
       </section>
 

@@ -302,7 +302,7 @@ class ProtectionSupervisor:
         fresh = bool(quote and 0 <= (datetime.now(timezone.utc)-aware(quote["ts"])).total_seconds() <= 5)
         if qty and fresh and money(quote["bid"]) >= money(job["target_price"]):
             self.request_exit(job["id"], "TARGET")
-        if qty and (datetime.now(timezone.utc)-aware(job["ts"])).total_seconds() >= 86400:
+        if qty and (datetime.now(timezone.utc)-aware(job["ts"])).total_seconds() >= min(86400,float(job.get("maximum_holding_seconds",86400))):
             self.request_exit(job["id"], "MAX_HOLD")
         if self.venue == "UPSTOX":
             from zoneinfo import ZoneInfo

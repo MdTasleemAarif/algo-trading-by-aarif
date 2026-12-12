@@ -29,14 +29,24 @@ def resample(rows, source_seconds, target_seconds, timeframe):
 
 def report(store, venue, instrument, timeframe):
     with store.transaction(False) as tx:
-        tx.prefetch(("candles","candle_resolutions","candle_revisions","worker_status","orders","instruments"))
-        if not tx.get("instruments",f"{venue}:{instrument}"):
+        tx.prefetch(("candles","candle_resolutions","candle_revisions","worker_status","orders","instruments","configuration"))
+        info=tx.get("instruments",f"{venue}:{instrument}")
+        policy=tx.get("configuration","risk")
+        if not info:
             raise TradingError("INVALID_ANALYSIS_INSTRUMENT_OR_TIMEFRAME")
         histories = transaction_datasets(tx,venue,instrument)
         worker = tx.get("worker_status", "automation", {})
         orders = sorted([o for o in tx.all("orders") if o["venue"]==venue and o["instrument_id"]==instrument],key=lambda o:o["ts"],reverse=True)
     rows = histories.get(timeframe,[])
     result = analyse(rows, timeframe)
+    from app.platform.strategy_context import context, exit_plan
+    try:
+        details=context(rows,timeframe)
+        result["contextual_analysis"]=details["summary"]
+        try:
+            result["contextual_plan"]=exit_plan(details["summary"],rows[-1]["close"],info["tick_size"],policy)
+        except TradingError as error:result["contextual_plan"]={"blocked":error.code}
+    except TradingError as error:result["contextual_analysis"]={"blockers":[error.code],"entry_confirmed":False}
     alignment=[]
     for target in ("1m","3m","5m","15m","30m","1h","4h","1d"):
         history=histories.get(target,[])

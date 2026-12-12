@@ -343,6 +343,11 @@ class TradingPlatform:
                 return self._reject(tx, request, "CAPITAL_TOO_SMALL_FOR_POLICY", actor)
             reserve = qty * price * (1 + rate) + fixed
             order = {"id": str(uuid4()), "request_id": dedup, "venue": venue, "instrument_id": instrument, "mode": "PAPER", "side": "BUY", "status": "ACKNOWLEDGED", "quantity": str(qty), "filled_quantity": "0", "limit_price": str(price), "stop_price": str(stop), "target_price": str(target), "reserved_cash": str(reserve), "planned_risk": str(qty * unit_risk + fixed * 2), "ts": now(), "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(), "policy_version": policy["version"], "cost_schedule": costs, "metadata_version": info["version"], "strategy_version": request.get("strategy_version", "manual-paper-test"), "model_version": request.get("model_version", "none"), "after_quote": quote["event_id"], "protection": "PAPER_SYNTHETIC_ONLY"}
+            model=tx.get("models",order["model_version"],{}) if order["model_version"]!="none" else {}
+            if model.get("artifact",{}).get("feature_pipeline")=="technical-context-2":
+                from app.platform.research import TIMEFRAMES
+                seconds=model["artifact"]["context_parameters"]["maximum_holding_bars"]*TIMEFRAMES[model["timeframe"]]
+                order["maximum_holding_seconds"]=min(seconds,float(policy["max_holding_hours"])*3600)
             from app.platform.execution_learning import context
             order["execution_context"]=context(quote,qty)
             tx.put("orders", order["id"], order)
@@ -358,6 +363,12 @@ class TradingPlatform:
             return True  # Explicit manual paper orders use the same deterministic risk checks.
         model = tx.get("models", model_id, {})
         config = tx.get("configuration", "automation", {})
+        contextual=model.get("artifact",{}).get("feature_pipeline")=="technical-context-2"
+        if tx.get("configuration","contextual",{}).get("enabled") and not contextual:
+            return False
+        if contextual:
+            report=tx.get("backtests",model.get("validation_report_id",""),{})
+            if not report.get("validation",{}).get("passed") or not model.get("metrics",{}).get("validation",{}).get("passed") or report.get("model_id")!=model_id or report.get("context_parameter_hash")!=model["artifact"].get("context_parameter_hash") or report.get("policy_version")!=tx.get("configuration","risk")["version"] or report.get("cost_schedule")!=tx.get("costs",order["venue"]):return False
         return (model.get("status") == "PAPER_CHAMPION" and not model.get("live_eligible")
                 and model.get("venue") == order["venue"] and model.get("instrument_id") == order["instrument_id"]
                 and bool(config.get("enabled")) and any(i["venue"] == order["venue"] and i["instrument_id"] == order["instrument_id"]
@@ -422,6 +433,7 @@ class TradingPlatform:
             account["cash"] = str(money(account["cash"]) - notional - fee)
             position_id = order["id"]
             pos = tx.get("positions", position_id, {"id": position_id, "venue": order["venue"], "instrument_id": order["instrument_id"], "quantity": "0", "average_entry": "0", "entry_fees_remaining": "0", "entry_order_id": order["id"], "stop_price": order["stop_price"], "target_price": order["target_price"], "opened_at": now(), "strategy_version": order["strategy_version"], "model_version": order["model_version"], "cost_schedule": costs, "protection": "PAPER_SYNTHETIC_ONLY"})
+            if order.get("maximum_holding_seconds") is not None:pos["maximum_holding_seconds"]=order["maximum_holding_seconds"]
             old_qty = money(pos["quantity"])
             pos["average_entry"] = str((money(pos["average_entry"]) * old_qty + notional) / (old_qty + quantity))
             pos["quantity"] = str(old_qty + quantity)
@@ -492,7 +504,8 @@ class TradingPlatform:
                 if position["instrument_id"] != instrument:
                     continue
                 reason = "STOP" if bid <= money(position["stop_price"]) else "TARGET" if bid >= money(position["target_price"]) else None
-                if (received - aware(position["opened_at"])).total_seconds() > tx.get("configuration", "risk")["max_holding_hours"] * 3600:
+                maximum=min(position.get("maximum_holding_seconds",86400*365),tx.get("configuration", "risk")["max_holding_hours"] * 3600)
+                if (received - aware(position["opened_at"])).total_seconds() > maximum:
                     reason = "TIME_EXIT"
                 if venue == "UPSTOX" and source != "SYNTHETIC_REPLAY":
                     session = tx.get("market_sessions", received.astimezone(__import__("zoneinfo").ZoneInfo("Asia/Kolkata")).date().isoformat())

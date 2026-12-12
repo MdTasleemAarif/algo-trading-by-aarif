@@ -17,10 +17,12 @@ spec.loader.exec_module(launcher)
 class LocalLauncherTests(unittest.TestCase):
     def test_paper_data_opt_in_does_not_load_private_trading_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
-            data = {"PAPER_MARKET_DATA_ENABLED":"true","UPSTOX_ACCESS_TOKEN":"data-token","COINDCX_API_SECRET":"private-secret"}
+            data = {"PAPER_MARKET_DATA_ENABLED":"true","UPSTOX_ACCESS_TOKEN":"data-token","UPSTOX_ANALYTICS_TOKEN":"annual-data-token","UPSTOX_ANALYTICS_TOKEN_EXPIRES_AT":"2027-01-01T00:00:00+05:30","COINDCX_API_SECRET":"private-secret"}
             env = launcher.local_environment(Path(directory), {}, inherited={}, market_data=data)
             self.assertEqual(env["TRADING_MODE"], "PAPER")
             self.assertEqual(env["UPSTOX_ACCESS_TOKEN"], "data-token")
+            self.assertEqual(env["UPSTOX_ANALYTICS_TOKEN"], "annual-data-token")
+            self.assertEqual(env["UPSTOX_ANALYTICS_TOKEN_EXPIRES_AT"],data["UPSTOX_ANALYTICS_TOKEN_EXPIRES_AT"])
             self.assertNotIn("COINDCX_API_SECRET", env)
             self.assertEqual(env["DATABASE_URL"], "")
 

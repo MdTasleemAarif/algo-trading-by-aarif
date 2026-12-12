@@ -46,6 +46,10 @@ class PaperModelRecovery:
             tx.prefetch(("configuration", "models", "training_jobs", "paper_recovery"))
             self._authorized(tx, item)
             current = database_time(tx)
+            study=tx.get("context_studies","latest",{})
+            lease=tx.get("service_leases","CONTEXT_STUDY",{})
+            if study.get("state")=="RUNNING" and lease.get("expires_at") and aware(lease["expires_at"])>current:
+                return {"state":"WAITING","reason":"CONTEXT_STUDY_IN_PROGRESS"}
             key = self.key(item)
             previous = tx.get("paper_recovery", key, {})
             if previous.get("retry_at") and aware(previous["retry_at"]) > current:
@@ -60,11 +64,12 @@ class PaperModelRecovery:
                     pending.update(state="FAILED", reason="TRAINER_DEADLINE_EXCEEDED", finished_at=current.isoformat())
                     tx.put("training_jobs", pending["id"], pending)
             latest = max(models, key=lambda m:m.get("ts", ""), default={})
-            family = "ensemble" if latest.get("artifact", {}).get("family") == "DEEP_ENSEMBLE_V1" else "linear"
+            family = "contextual" if tx.get("configuration","contextual",{}).get("enabled") or latest.get("artifact",{}).get("feature_pipeline")=="technical-context-2" else "ensemble" if latest.get("artifact", {}).get("family") == "DEEP_ENSEMBLE_V1" else "linear"
             job = {**item, "timeframe":item.get("timeframe", "15m"), "id":uuid4().hex, "key":key,
                    "purpose":"PAPER_RECOVERY", "state":"RUNNING", "family":family,
                    "ts":current.isoformat(), "deadline":(current+timedelta(seconds=self.timeout_seconds+60)).isoformat(),
                    "owner":self.lease.owner, "epoch":self.lease.epoch, "auto_promotion":"PAPER_ONLY"}
+            if family=="contextual":job["horizon"]=latest["artifact"]["horizon"] if latest.get("artifact",{}).get("feature_pipeline")=="technical-context-2" else 12
             tx.put("training_jobs", job["id"], job)
             state = {**item, "timeframe":job["timeframe"], "key":key, "job_id":job["id"], "state":"RUNNING",
                      "stage":"Training and backtesting a PAPER candidate", "started_at":job["ts"], "live_eligible":False}
@@ -107,7 +112,8 @@ class PaperModelRecovery:
             if self.key(model) != job["key"]:
                 raise TradingError("PAPER_RECOVERY_MODEL_MISMATCH")
             report = tx.get("backtests", trained["backtest_id"], {})
-            if report.get("model_id") != model["id"] or report.get("kind") != "BACKTEST":
+            expected_kind="CONTEXTUAL_BACKTEST" if model.get("artifact",{}).get("feature_pipeline")=="technical-context-2" else "BACKTEST"
+            if report.get("model_id") != model["id"] or report.get("kind") != expected_kind:
                 raise TradingError("PAPER_RECOVERY_VALIDATION_INCOMPLETE")
             # Another owner-approved champion must not be silently replaced.
             if any(m.get("status") == "PAPER_CHAMPION" and self.key(m) == job["key"] for m in tx.all("models")):
@@ -128,8 +134,9 @@ class PaperModelRecovery:
                 return  # An old process cannot overwrite its successor's state.
             current = database_time(tx)
             state = tx.get("paper_recovery", job["key"])
+            delay=86400 if reason=="CONTEXT_STRATEGY_NOT_VALIDATED" else self.retry_seconds
             state.update(state="BLOCKED", stage="No new entries; PAPER model recovery will retry",
-                         reason=reason, finished_at=current.isoformat(), retry_at=(current+timedelta(seconds=self.retry_seconds)).isoformat())
+                         reason=reason, finished_at=current.isoformat(), retry_at=(current+timedelta(seconds=delay)).isoformat())
             tx.put("paper_recovery", job["key"], state)
             record = tx.get("training_jobs", job["id"], job)
             record.update(state="FAILED", reason=reason, finished_at=current.isoformat())
