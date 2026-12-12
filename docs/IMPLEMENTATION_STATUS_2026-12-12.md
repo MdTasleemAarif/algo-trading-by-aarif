@@ -42,8 +42,10 @@ Existing records and capital are preserved.
   analytical ATR plan alongside recorded order evidence.
 - History corrections and resolution pointers are pipelined in batches while
   preserving raw observations and atomicity. Research database waits run off
-  the HTTP event loop. These changes address the dashboard delay observed
+  the HTTP event loop, including execution-mode synchronization. These changes address the dashboard delay observed
   during a large hosted import; a 500-row repair has bounded SQL round trips.
+  Revision lookup uses the full candle identity, preventing two instruments
+  with equal ingestion timestamps from sharing a correction.
 
 ## Environment and Upstox renewal
 
@@ -79,6 +81,13 @@ strategy took **zero qualifying holdout trades**: simulated P&L zero, profit
 factor and expectancy interval unavailable, validation failed. This does not
 demonstrate profitability. The same study supports the other permitted pairs.
 
+The completed local cohort covered all ten configured INR pairs: BTC, ETH,
+XRP, SOL, TRX, SUI, NEAR, ADA, AVAX and XLM. Nine candidates completed testing
+with zero qualifying holdout trades. TRX had insufficient usable execution-
+aligned examples to train. **No candidate passed**. The frozen cost assumptions,
+dataset fingerprints, history ranges and rejection checks are in the
+[machine-readable results](context_research_results_2026-12-12.json).
+
 Reports simulate an isolated ₹1,000 venue allocation, not actual broker profit
 or a concurrent 20-instrument portfolio. Historical spreads are assumed and
 current instrument selection has survivorship bias. Point-in-time historical
@@ -87,9 +96,9 @@ tax and hosting/data charges are excluded.
 
 ## Verification and pending scope
 
-Local checks: **318 core regression tests passed (one PostgreSQL integration
-suite skipped locally), web build passed, 30 isolated stack/browser checks
-passed**. PostgreSQL integration and native encrypted backup/empty-target
+Local checks: **320 full-suite tests passed (one PostgreSQL integration suite
+skipped locally); web build passed; 30 isolated stack/browser checks passed**.
+PostgreSQL integration and native encrypted backup/empty-target
 restore also passed in the preceding release's GitHub CI.
 Coverage includes causal features, NSE aggregation, exit ambiguity, cost stress,
 negative-evidence rejection, pending-fill checks, study fences and read-only

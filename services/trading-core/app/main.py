@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import asyncio
 import io
 import os
 from contextlib import asynccontextmanager
@@ -244,7 +245,7 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):
-        execution_mode.sync()
+        await asyncio.to_thread(execution_mode.sync)
         try:
             too_large = int(request.headers.get("content-length", "0") or "0") > 5_000_000
         except ValueError:

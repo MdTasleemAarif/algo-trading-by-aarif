@@ -81,6 +81,16 @@ class BatchedStoreTests(unittest.TestCase):
         self.assertEqual({r['volume'] for r in dataset(self.store,'COINDCX','TESTINR','15m')},{'11'})
         self.assertTrue(self.store.integrity()['healthy'])
 
+    def test_revision_resolution_cannot_mix_instruments_with_the_same_ingestion_time(self):
+        stamp=datetime(2026,1,1,tzinfo=timezone.utc).isoformat()
+        a={'venue':'COINDCX','instrument_id':'AAA','timeframe':'15m','ts':stamp,'open':'100','high':'101','low':'99','close':'100','volume':'10'}
+        b={**a,'instrument_id':'BBB','open':'200','high':'201','low':'199','close':'200'}
+        import_candles(self.store,[a,b],'SYNTHETIC_REPLAY','test')
+        with patch('app.platform.research.now',return_value='2026-01-02T00:00:00+00:00'):
+            import_candles(self.store,[{**a,'close':'100.5'},{**b,'close':'200.5'}],'VENUE_BACKFILL','test')
+        self.assertEqual(dataset(self.store,'COINDCX','AAA','15m')[0]['close'],'100.5')
+        self.assertEqual(dataset(self.store,'COINDCX','BBB','15m')[0]['close'],'200.5')
+
     def test_account_snapshot_reads_all_required_collections_in_one_query(self):
         platform=TradingPlatform(self.store)
         original=Transaction.sql;queries=[]

@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import AsyncMock, patch
+import httpx
 
 import numpy as np
 
@@ -234,6 +235,18 @@ class StudyTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.to_thread(started.wait,3)
             release.set()
             with self.assertRaisesRegex(TradingError,"TEST_DATABASE_WAIT_FINISHED"):await task
+        self.assertEqual(observed,[True])
+
+    async def test_mode_database_wait_does_not_block_http_event_loop(self):
+        from app.main import create_app
+        app=create_app(self.store,start_worker=False)
+        started=threading.Event();release=threading.Event();observed=[]
+        def mode_database_wait():started.set();observed.append(release.wait(3))
+        with patch.object(app.state.platform.execution_mode,"sync",side_effect=mode_database_wait):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://test") as client:
+                task=asyncio.create_task(client.get("/health"))
+                await asyncio.to_thread(started.wait,3);release.set()
+                self.assertEqual((await task).status_code,200)
         self.assertEqual(observed,[True])
 
 

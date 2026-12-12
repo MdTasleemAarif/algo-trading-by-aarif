@@ -132,12 +132,12 @@ def transaction_datasets(tx, venue: str, instrument: str) -> dict[str,list[dict]
     """Also usable under the promotion writer lock to fence data changes."""
     rows=[r for r in tx.all("candles") if r["venue"]==venue and r["instrument_id"]==instrument]
     resolutions={r["key"]:r for r in tx.all("candle_resolutions")}
-    revisions=tx.all("candle_revisions")
+    revisions={f'{r["venue"]}:{r["instrument_id"]}:{r["timeframe"]}:{r["ts"]}:{r["ingested_at"]}':r for r in tx.all("candle_revisions")}
     for i,row in enumerate(rows):
         key=f'{venue}:{instrument}:{row["timeframe"]}:{row["ts"]}'
         if key in resolutions:
             revision_key=resolutions[key]["revision_key"]
-            selected=next((r for r in revisions if key+":"+r["ingested_at"]==revision_key),None)
+            selected=revisions.get(revision_key)
             if selected:rows[i]=selected
     result={}
     for row in sorted(rows,key=lambda r:r["ts"]):result.setdefault(row["timeframe"],[]).append(row)

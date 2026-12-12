@@ -1,0 +1,509 @@
+{
+  "date": "2026-12-12",
+  "pipeline": "technical-context-2",
+  "kind": "ACTUAL_PUBLIC_HISTORY_SIMULATION_NOT_ACTUAL_PROFIT",
+  "venue": "COINDCX",
+  "timeframe": "15m",
+  "requested_days": 60,
+  "holding_bars": 12,
+  "starting_allocation_per_isolated_instrument_inr": "1000",
+  "assumptions": {
+    "fee_bps_each_side": 20,
+    "slippage_bps_each_side": 5,
+    "assumed_full_spread_bps": 25,
+    "stress_fee_multiplier": 1.5,
+    "stress_slippage_multiplier": 2
+  },
+  "conclusion": "No candidate passed the frozen historical acceptance gates. No profitable strategy or future income is established.",
+  "limitations": [
+    "Not actual profit",
+    "Not a simultaneous portfolio replay",
+    "Historical spread is assumed",
+    "Current universe has survivorship bias",
+    "Historical vintages and corporate actions are not independently verified",
+    "Income tax and hosting/data costs excluded"
+  ],
+  "results": [
+    {
+      "symbol": "BTCINR",
+      "dataset_sha256": "8dfe59c60fdaec980ccc54e93936eeb54c1279e51af606903d3f4f596ff2cf56",
+      "trade_count": 0,
+      "net_pnl": 0.0,
+      "profit_factor": null,
+      "max_drawdown_pct": 0.0,
+      "expectancy_95_interval": null,
+      "validation": {
+        "passed": false,
+        "checks": {
+          "minimum_30_closed_holdout_trades": false,
+          "positive_holdout_net_pnl": false,
+          "profit_factor_at_least_1_2": false,
+          "minimum_5_observed_losses": false,
+          "positive_bootstrap_lower_bound": false,
+          "positive_stressed_cost_result": false,
+          "three_walk_forward_folds": true,
+          "two_positive_walk_forward_folds": false,
+          "no_risk_suspension": true
+        },
+        "blockers": [
+          "minimum_30_closed_holdout_trades",
+          "positive_holdout_net_pnl",
+          "profit_factor_at_least_1_2",
+          "minimum_5_observed_losses",
+          "positive_bootstrap_lower_bound",
+          "positive_stressed_cost_result",
+          "two_positive_walk_forward_folds"
+        ],
+        "state": "INSUFFICIENT_OR_NEGATIVE_EVIDENCE",
+        "scope": "Isolated INR 1000 venue allocation; not a combined multi-asset portfolio or actual profit",
+        "live_eligible": false
+      },
+      "tested_scope": {
+        "first_ts": "2026-10-13T07:30:00+00:00",
+        "last_ts": "2026-12-12T07:00:00+00:00"
+      },
+      "history": {
+        "bars": 5759,
+        "pages": 6,
+        "first_ts": "2026-10-13T07:30:00+00:00",
+        "last_ts": "2026-12-12T07:00:00+00:00",
+        "requested_days": 60,
+        "import": {
+          "received": 5759,
+          "source": "VENUE_BACKFILL",
+          "revision_policy": "first-observation-immutable"
+        }
+      },
+      "holdout_samples": 1113,
+      "holdout_start_ts": "2026-11-24T05:45:00+00:00"
+    },
+    {
+      "symbol": "ETHINR",
+      "dataset_sha256": "3ea69da15c6a44eb101bbdfe1dbe371265e08f5b2ed7d5da1a492eca2259725e",
+      "trade_count": 0,
+      "net_pnl": 0.0,
+      "profit_factor": null,
+      "max_drawdown_pct": 0.0,
+      "expectancy_95_interval": null,
+      "validation": {
+        "passed": false,
+        "checks": {
+          "minimum_30_closed_holdout_trades": false,
+          "positive_holdout_net_pnl": false,
+          "profit_factor_at_least_1_2": false,
+          "minimum_5_observed_losses": false,
+          "positive_bootstrap_lower_bound": false,
+          "positive_stressed_cost_result": false,
+          "three_walk_forward_folds": true,
+          "two_positive_walk_forward_folds": false,
+          "no_risk_suspension": true
+        },
+        "blockers": [
+          "minimum_30_closed_holdout_trades",
+          "positive_holdout_net_pnl",
+          "profit_factor_at_least_1_2",
+          "minimum_5_observed_losses",
+          "positive_bootstrap_lower_bound",
+          "positive_stressed_cost_result",
+          "two_positive_walk_forward_folds"
+        ],
+        "state": "INSUFFICIENT_OR_NEGATIVE_EVIDENCE",
+        "scope": "Isolated INR 1000 venue allocation; not a combined multi-asset portfolio or actual profit",
+        "live_eligible": false
+      },
+      "tested_scope": {
+        "first_ts": "2026-10-13T07:30:00+00:00",
+        "last_ts": "2026-12-12T07:00:00+00:00"
+      },
+      "history": {
+        "bars": 5759,
+        "pages": 6,
+        "first_ts": "2026-10-13T07:30:00+00:00",
+        "last_ts": "2026-12-12T07:00:00+00:00",
+        "requested_days": 60,
+        "import": {
+          "received": 5759,
+          "source": "VENUE_BACKFILL",
+          "revision_policy": "first-observation-immutable"
+        }
+      },
+      "holdout_samples": 1325,
+      "holdout_start_ts": "2026-11-26T22:00:00+00:00"
+    },
+    {
+      "symbol": "XRPINR",
+      "dataset_sha256": "61d3e788d88bcf1fe09836572d297342b85425a48d812ab22b0aa5ca44f0824b",
+      "trade_count": 0,
+      "net_pnl": 0.0,
+      "profit_factor": null,
+      "max_drawdown_pct": 0.0,
+      "expectancy_95_interval": null,
+      "validation": {
+        "passed": false,
+        "checks": {
+          "minimum_30_closed_holdout_trades": false,
+          "positive_holdout_net_pnl": false,
+          "profit_factor_at_least_1_2": false,
+          "minimum_5_observed_losses": false,
+          "positive_bootstrap_lower_bound": false,
+          "positive_stressed_cost_result": false,
+          "three_walk_forward_folds": true,
+          "two_positive_walk_forward_folds": false,
+          "no_risk_suspension": true
+        },
+        "blockers": [
+          "minimum_30_closed_holdout_trades",
+          "positive_holdout_net_pnl",
+          "profit_factor_at_least_1_2",
+          "minimum_5_observed_losses",
+          "positive_bootstrap_lower_bound",
+          "positive_stressed_cost_result",
+          "two_positive_walk_forward_folds"
+        ],
+        "state": "INSUFFICIENT_OR_NEGATIVE_EVIDENCE",
+        "scope": "Isolated INR 1000 venue allocation; not a combined multi-asset portfolio or actual profit",
+        "live_eligible": false
+      },
+      "tested_scope": {
+        "first_ts": "2026-10-13T07:30:00+00:00",
+        "last_ts": "2026-12-12T07:00:00+00:00"
+      },
+      "history": {
+        "bars": 5759,
+        "pages": 6,
+        "first_ts": "2026-10-13T07:30:00+00:00",
+        "last_ts": "2026-12-12T07:00:00+00:00",
+        "requested_days": 60,
+        "import": {
+          "received": 5759,
+          "source": "VENUE_BACKFILL",
+          "revision_policy": "first-observation-immutable"
+        }
+      },
+      "holdout_samples": 1291,
+      "holdout_start_ts": "2026-11-27T00:30:00+00:00"
+    },
+    {
+      "symbol": "SOLINR",
+      "dataset_sha256": "7f6e38337462f558e6615e5cc1934b54046298193e0e9caf4d9e0180277a88e4",
+      "trade_count": 0,
+      "net_pnl": 0.0,
+      "profit_factor": null,
+      "max_drawdown_pct": 0.0,
+      "expectancy_95_interval": null,
+      "validation": {
+        "passed": false,
+        "checks": {
+          "minimum_30_closed_holdout_trades": false,
+          "positive_holdout_net_pnl": false,
+          "profit_factor_at_least_1_2": false,
+          "minimum_5_observed_losses": false,
+          "positive_bootstrap_lower_bound": false,
+          "positive_stressed_cost_result": false,
+          "three_walk_forward_folds": true,
+          "two_positive_walk_forward_folds": false,
+          "no_risk_suspension": true
+        },
+        "blockers": [
+          "minimum_30_closed_holdout_trades",
+          "positive_holdout_net_pnl",
+          "profit_factor_at_least_1_2",
+          "minimum_5_observed_losses",
+          "positive_bootstrap_lower_bound",
+          "positive_stressed_cost_result",
+          "two_positive_walk_forward_folds"
+        ],
+        "state": "INSUFFICIENT_OR_NEGATIVE_EVIDENCE",
+        "scope": "Isolated INR 1000 venue allocation; not a combined multi-asset portfolio or actual profit",
+        "live_eligible": false
+      },
+      "tested_scope": {
+        "first_ts": "2026-10-13T07:30:00+00:00",
+        "last_ts": "2026-12-12T07:00:00+00:00"
+      },
+      "history": {
+        "bars": 5759,
+        "pages": 6,
+        "first_ts": "2026-10-13T07:30:00+00:00",
+        "last_ts": "2026-12-12T07:00:00+00:00",
+        "requested_days": 60,
+        "import": {
+          "received": 5759,
+          "source": "VENUE_BACKFILL",
+          "revision_policy": "first-observation-immutable"
+        }
+      },
+      "holdout_samples": 1304,
+      "holdout_start_ts": "2026-11-26T19:30:00+00:00"
+    },
+    {
+      "symbol": "TRXINR",
+      "error": "INSUFFICIENT_CONTEXT_TRAINING_DATA"
+    },
+    {
+      "symbol": "SUIINR",
+      "dataset_sha256": "60883a152a2d634468a5e979e44ad6888347edfc55246025bc186d22180d1fba",
+      "trade_count": 0,
+      "net_pnl": 0.0,
+      "profit_factor": null,
+      "max_drawdown_pct": 0.0,
+      "expectancy_95_interval": null,
+      "validation": {
+        "passed": false,
+        "checks": {
+          "minimum_30_closed_holdout_trades": false,
+          "positive_holdout_net_pnl": false,
+          "profit_factor_at_least_1_2": false,
+          "minimum_5_observed_losses": false,
+          "positive_bootstrap_lower_bound": false,
+          "positive_stressed_cost_result": false,
+          "three_walk_forward_folds": true,
+          "two_positive_walk_forward_folds": false,
+          "no_risk_suspension": true
+        },
+        "blockers": [
+          "minimum_30_closed_holdout_trades",
+          "positive_holdout_net_pnl",
+          "profit_factor_at_least_1_2",
+          "minimum_5_observed_losses",
+          "positive_bootstrap_lower_bound",
+          "positive_stressed_cost_result",
+          "two_positive_walk_forward_folds"
+        ],
+        "state": "INSUFFICIENT_OR_NEGATIVE_EVIDENCE",
+        "scope": "Isolated INR 1000 venue allocation; not a combined multi-asset portfolio or actual profit",
+        "live_eligible": false
+      },
+      "tested_scope": {
+        "first_ts": "2026-10-13T07:30:00+00:00",
+        "last_ts": "2026-12-12T07:00:00+00:00"
+      },
+      "history": {
+        "bars": 5759,
+        "pages": 6,
+        "first_ts": "2026-10-13T07:30:00+00:00",
+        "last_ts": "2026-12-12T07:00:00+00:00",
+        "requested_days": 60,
+        "import": {
+          "received": 5759,
+          "source": "VENUE_BACKFILL",
+          "revision_policy": "first-observation-immutable"
+        }
+      },
+      "holdout_samples": 1308,
+      "holdout_start_ts": "2026-11-26T23:45:00+00:00"
+    },
+    {
+      "symbol": "NEARINR",
+      "dataset_sha256": "b2704a1d0b0a15b38149633b8eef9ba5c5d7a32bee682c5fa0508dedd04fda7c",
+      "trade_count": 0,
+      "net_pnl": 0.0,
+      "profit_factor": null,
+      "max_drawdown_pct": 0.0,
+      "expectancy_95_interval": null,
+      "validation": {
+        "passed": false,
+        "checks": {
+          "minimum_30_closed_holdout_trades": false,
+          "positive_holdout_net_pnl": false,
+          "profit_factor_at_least_1_2": false,
+          "minimum_5_observed_losses": false,
+          "positive_bootstrap_lower_bound": false,
+          "positive_stressed_cost_result": false,
+          "three_walk_forward_folds": true,
+          "two_positive_walk_forward_folds": false,
+          "no_risk_suspension": true
+        },
+        "blockers": [
+          "minimum_30_closed_holdout_trades",
+          "positive_holdout_net_pnl",
+          "profit_factor_at_least_1_2",
+          "minimum_5_observed_losses",
+          "positive_bootstrap_lower_bound",
+          "positive_stressed_cost_result",
+          "two_positive_walk_forward_folds"
+        ],
+        "state": "INSUFFICIENT_OR_NEGATIVE_EVIDENCE",
+        "scope": "Isolated INR 1000 venue allocation; not a combined multi-asset portfolio or actual profit",
+        "live_eligible": false
+      },
+      "tested_scope": {
+        "first_ts": "2026-10-13T07:45:00+00:00",
+        "last_ts": "2026-12-12T07:15:00+00:00"
+      },
+      "history": {
+        "bars": 5759,
+        "pages": 6,
+        "first_ts": "2026-10-13T07:45:00+00:00",
+        "last_ts": "2026-12-12T07:15:00+00:00",
+        "requested_days": 60,
+        "import": {
+          "received": 5759,
+          "source": "VENUE_BACKFILL",
+          "revision_policy": "first-observation-immutable"
+        }
+      },
+      "holdout_samples": 1116,
+      "holdout_start_ts": "2026-11-27T15:45:00+00:00"
+    },
+    {
+      "symbol": "ADAINR",
+      "dataset_sha256": "049893f758d8d23c5d5efa8e80f0c40479912351405566b972b490812dc24f8b",
+      "trade_count": 0,
+      "net_pnl": 0.0,
+      "profit_factor": null,
+      "max_drawdown_pct": 0.0,
+      "expectancy_95_interval": null,
+      "validation": {
+        "passed": false,
+        "checks": {
+          "minimum_30_closed_holdout_trades": false,
+          "positive_holdout_net_pnl": false,
+          "profit_factor_at_least_1_2": false,
+          "minimum_5_observed_losses": false,
+          "positive_bootstrap_lower_bound": false,
+          "positive_stressed_cost_result": false,
+          "three_walk_forward_folds": true,
+          "two_positive_walk_forward_folds": false,
+          "no_risk_suspension": true
+        },
+        "blockers": [
+          "minimum_30_closed_holdout_trades",
+          "positive_holdout_net_pnl",
+          "profit_factor_at_least_1_2",
+          "minimum_5_observed_losses",
+          "positive_bootstrap_lower_bound",
+          "positive_stressed_cost_result",
+          "two_positive_walk_forward_folds"
+        ],
+        "state": "INSUFFICIENT_OR_NEGATIVE_EVIDENCE",
+        "scope": "Isolated INR 1000 venue allocation; not a combined multi-asset portfolio or actual profit",
+        "live_eligible": false
+      },
+      "tested_scope": {
+        "first_ts": "2026-10-13T07:45:00+00:00",
+        "last_ts": "2026-12-12T07:15:00+00:00"
+      },
+      "history": {
+        "bars": 5759,
+        "pages": 6,
+        "first_ts": "2026-10-13T07:45:00+00:00",
+        "last_ts": "2026-12-12T07:15:00+00:00",
+        "requested_days": 60,
+        "import": {
+          "received": 5759,
+          "source": "VENUE_BACKFILL",
+          "revision_policy": "first-observation-immutable"
+        }
+      },
+      "holdout_samples": 1331,
+      "holdout_start_ts": "2026-11-26T22:45:00+00:00"
+    },
+    {
+      "symbol": "AVAXINR",
+      "dataset_sha256": "d1554b6dedff1850f3eb983129c235db2146ebeda1d2a4a52500e22c494a44ff",
+      "trade_count": 0,
+      "net_pnl": 0.0,
+      "profit_factor": null,
+      "max_drawdown_pct": 0.0,
+      "expectancy_95_interval": null,
+      "validation": {
+        "passed": false,
+        "checks": {
+          "minimum_30_closed_holdout_trades": false,
+          "positive_holdout_net_pnl": false,
+          "profit_factor_at_least_1_2": false,
+          "minimum_5_observed_losses": false,
+          "positive_bootstrap_lower_bound": false,
+          "positive_stressed_cost_result": false,
+          "three_walk_forward_folds": true,
+          "two_positive_walk_forward_folds": false,
+          "no_risk_suspension": true
+        },
+        "blockers": [
+          "minimum_30_closed_holdout_trades",
+          "positive_holdout_net_pnl",
+          "profit_factor_at_least_1_2",
+          "minimum_5_observed_losses",
+          "positive_bootstrap_lower_bound",
+          "positive_stressed_cost_result",
+          "two_positive_walk_forward_folds"
+        ],
+        "state": "INSUFFICIENT_OR_NEGATIVE_EVIDENCE",
+        "scope": "Isolated INR 1000 venue allocation; not a combined multi-asset portfolio or actual profit",
+        "live_eligible": false
+      },
+      "tested_scope": {
+        "first_ts": "2026-10-13T07:45:00+00:00",
+        "last_ts": "2026-12-12T07:15:00+00:00"
+      },
+      "history": {
+        "bars": 5759,
+        "pages": 6,
+        "first_ts": "2026-10-13T07:45:00+00:00",
+        "last_ts": "2026-12-12T07:15:00+00:00",
+        "requested_days": 60,
+        "import": {
+          "received": 5759,
+          "source": "VENUE_BACKFILL",
+          "revision_policy": "first-observation-immutable"
+        }
+      },
+      "holdout_samples": 1345,
+      "holdout_start_ts": "2026-11-27T05:45:00+00:00"
+    },
+    {
+      "symbol": "XLMINR",
+      "dataset_sha256": "589a19849b588ff416327cc63fc5ae70c0da20635eedfc5bcdfbe65454956406",
+      "trade_count": 0,
+      "net_pnl": 0.0,
+      "profit_factor": null,
+      "max_drawdown_pct": 0.0,
+      "expectancy_95_interval": null,
+      "validation": {
+        "passed": false,
+        "checks": {
+          "minimum_30_closed_holdout_trades": false,
+          "positive_holdout_net_pnl": false,
+          "profit_factor_at_least_1_2": false,
+          "minimum_5_observed_losses": false,
+          "positive_bootstrap_lower_bound": false,
+          "positive_stressed_cost_result": false,
+          "three_walk_forward_folds": true,
+          "two_positive_walk_forward_folds": false,
+          "no_risk_suspension": true
+        },
+        "blockers": [
+          "minimum_30_closed_holdout_trades",
+          "positive_holdout_net_pnl",
+          "profit_factor_at_least_1_2",
+          "minimum_5_observed_losses",
+          "positive_bootstrap_lower_bound",
+          "positive_stressed_cost_result",
+          "two_positive_walk_forward_folds"
+        ],
+        "state": "INSUFFICIENT_OR_NEGATIVE_EVIDENCE",
+        "scope": "Isolated INR 1000 venue allocation; not a combined multi-asset portfolio or actual profit",
+        "live_eligible": false
+      },
+      "tested_scope": {
+        "first_ts": "2026-10-13T07:45:00+00:00",
+        "last_ts": "2026-12-12T07:15:00+00:00"
+      },
+      "history": {
+        "bars": 5759,
+        "pages": 6,
+        "first_ts": "2026-10-13T07:45:00+00:00",
+        "last_ts": "2026-12-12T07:15:00+00:00",
+        "requested_days": 60,
+        "import": {
+          "received": 5759,
+          "source": "VENUE_BACKFILL",
+          "revision_policy": "first-observation-immutable"
+        }
+      },
+      "holdout_samples": 1359,
+      "holdout_start_ts": "2026-11-27T16:30:00+00:00"
+    }
+  ]
+}
