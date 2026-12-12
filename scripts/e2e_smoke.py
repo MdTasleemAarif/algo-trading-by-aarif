@@ -165,6 +165,8 @@ def main():
                     page.get_by_role("heading",name="AI decision evidence",exact=True).wait_for()
                     page.get_by_role("heading",name="Trend and regime",exact=True).wait_for()
                     checks["browser_closed_candle_decision_dashboard"] = True
+                    page.get_by_role("heading",name="Context strategy evidence",exact=True).wait_for()
+                    checks["browser_context_strategy_evidence"] = True
                     page.get_by_role("button",name="Advanced platform",exact=False).first.click()
                     page.get_by_role("button",name="Train neural ensemble",exact=True).click()
                     page.get_by_text("DEEP_ENSEMBLE_V1",exact=True).wait_for()
@@ -181,6 +183,17 @@ def main():
                     checks["browser_real_history_paper_separation"] = page.request.get(f"http://127.0.0.1:{web_port}/api/live/history").json()["total"] == 0
                     page.get_by_role("button",name="Automation & security",exact=False).first.click()
                     page.get_by_role("heading",name="Automation & security",exact=True).wait_for()
+                    page.get_by_text("Renew Upstox PAPER market data access",exact=True).click()
+                    checks["browser_analytics_token_defaults_read_only"] = page.get_by_label("Token type",exact=True).input_value()=="ANALYTICS" and page.get_by_label("Upstox access token",exact=True).get_attribute("type")=="password"
+                    # Explicit display fixture only; no server research or trading record is changed.
+                    fixture={"state":"COMPLETE","stage":"SYNTHETIC_UI_FIXTURE","results":[{"venue":"COINDCX","instrument_id":"UI_FIXTURE","state":"INSUFFICIENT_OR_NEGATIVE_EVIDENCE","trade_count":0,"net_pnl":0,"validation":{"blockers":["minimum_30_closed_holdout_trades"]}}]}
+                    page.route("**/api/research/context-study",lambda route:route.fulfill(json=fixture))
+                    page.get_by_text("Context strategy research and validation",exact=True).click()
+                    page.get_by_text("INSUFFICIENT_OR_NEGATIVE_EVIDENCE",exact=True).wait_for(timeout=15000)
+                    page.get_by_text("minimum_30_closed_holdout_trades",exact=True).wait_for()
+                    checks["browser_negative_study_is_not_shown_as_profitable"] = True
+                    checks["browser_study_requires_owner_password"] = page.get_by_role("button",name="Run context study and require validated PAPER strategies",exact=True).is_disabled()
+                    page.unroute("**/api/research/context-study")
                     if args.screenshots:
                         page.screenshot(path=str(Path(args.screenshots)/"automation-security.png"),full_page=True)
                     page.get_by_label("Owner password",exact=True).fill("local-testing-only-2026")

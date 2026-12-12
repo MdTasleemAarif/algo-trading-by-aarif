@@ -83,11 +83,15 @@ tax and hosting/data charges are excluded.
 
 ## Verification and pending scope
 
-Local checks: **315 core tests passed (one PostgreSQL integration suite skipped
-locally), web production build passed, 26 isolated stack/browser checks passed**.
+Local checks: **315 core regression tests passed (one PostgreSQL integration
+suite skipped locally), 16 focused credential/API checks passed including the
+additional expired-health test, web build passed, 30 isolated stack/browser
+checks passed**.
 Coverage includes causal features, NSE aggregation, exit ambiguity, cost stress,
 negative-evidence rejection, pending-fill checks, study fences and read-only
-Analytics credentials. Synthetic fixtures are never real profit evidence.
+Analytics credentials. Expired stored health cannot appear as currently valid.
+Browser checks include negative study evidence and its password requirement.
+Synthetic fixtures are never real profit evidence.
 Hosted/CI acceptance and current study progress are checked independently.
 
 The complete 42-part specification is broader: reliable news/event coverage,

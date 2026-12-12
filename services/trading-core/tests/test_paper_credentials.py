@@ -161,6 +161,13 @@ class PaperCredentialTests(unittest.TestCase):
         self.client.cookies.clear()
         self.assertEqual(self.client.get(path).status_code,401)
 
+    def test_expired_health_is_not_presented_as_current_authentication(self):
+        with self.store.transaction() as tx:
+            tx.put("venue_health","UPSTOX",{"venue":"UPSTOX","healthy":True,"auth_state":"AUTH_VALID","expires_at":(datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat()})
+        health=self.client.get("/venues/status").json()["items"][0]
+        self.assertFalse(health["healthy"])
+        self.assertEqual(health["auth_state"],"AUTH_EXPIRED")
+
 
 class PaperMarketDataTests(unittest.IsolatedAsyncioTestCase):
     async def test_analytics_health_uses_quotes_and_never_profile_or_static_ip(self):

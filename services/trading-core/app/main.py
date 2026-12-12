@@ -464,7 +464,12 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
 
     @app.get("/venues/status")
     def venue_status(user=Depends(owner)):
-        return {"items": storage.list("venue_health")}
+        from app.platform.contracts import aware
+        items=storage.list("venue_health")
+        for row in items:
+            if row.get("venue")=="UPSTOX" and row.get("expires_at") and aware(row["expires_at"])<=datetime.now(timezone.utc):
+                row.update(healthy=False,auth_state="AUTH_EXPIRED")
+        return {"items":items}
 
     @app.post("/venues/{venue}/check")
     async def venue_check(venue: VenueName, user=Depends(owner)):
