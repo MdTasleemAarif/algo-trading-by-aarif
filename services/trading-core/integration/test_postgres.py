@@ -6,6 +6,7 @@ import os,sys,unittest
 from pathlib import Path
 from urllib.parse import urlparse,urlunparse,parse_qsl,urlencode,quote
 from uuid import uuid4
+from threading import Event
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import psycopg
 from psycopg import sql
@@ -42,6 +43,37 @@ class PostgresContracts(unittest.TestCase):
         with self.assertRaises(ValueError):
             with self.store.transaction() as tx:tx.put("money","broken",{"cash":"1000"});raise ValueError("rollback")
         self.assertIsNone(self.store.read("money","broken"))
+
+    def test_readers_run_during_a_writer_and_keep_a_consistent_snapshot(self):
+        self.store.enable_pool(2)
+        with self.store.transaction() as tx:tx.put("read-concurrency","value",{"value":0})
+        writing=Event();release=Event();finished=Event()
+        def write():
+            try:
+                with self.store.transaction() as tx:
+                    tx.put("read-concurrency","value",{"value":1})
+                    writing.set();release.wait(5)
+            finally:finished.set()
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                task=pool.submit(write)
+                self.assertTrue(writing.wait(5))
+                try:
+                    with self.store.transaction(False) as tx:
+                        # A reader sees the committed version without waiting
+                        # for the local writer's process lock or its commit.
+                        self.assertEqual(tx.get("read-concurrency","value"),{"value":0})
+                        release.set();self.assertTrue(finished.wait(5))
+                        self.assertEqual(tx.get("read-concurrency","value"),{"value":0})
+                finally:release.set()
+                task.result(timeout=10)
+            self.assertEqual(self.store.read("read-concurrency","value"),{"value":1})
+        finally:self.store.close()
+
+    def test_read_snapshot_cannot_mutate_financial_state(self):
+        with self.assertRaises(psycopg.errors.ReadOnlySqlTransaction):
+            with self.store.transaction(False) as tx:tx.put("read-concurrency","forbidden",{"value":1})
+        self.assertIsNone(self.store.read("read-concurrency","forbidden"))
 
     def test_api_pool_reuses_connections_rolls_back_and_replaces_a_closed_connection(self):
         self.store.enable_pool(2)

@@ -1,5 +1,6 @@
 """Lineage, unattended recovery and entry-fencing regression tests."""
 import asyncio
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
@@ -14,6 +15,22 @@ from app.platform.paper_recovery import PaperModelRecovery
 from app.platform.research import dataset, import_candles, model_uses_candle, promote_paper, train
 from app.platform.store import Store, now
 from app.platform.training_jobs import training_environment
+
+
+class ResearchStartupTests(unittest.TestCase):
+    def test_postgres_child_uses_existing_schema_without_taking_ddl_locks(self):
+        from app.retrain import main
+        with patch.dict(os.environ,{"DATABASE_URL":"postgresql://fixture:fixture@database.example.test/research","PLATFORM_DB_PATH":"unused.db"}),patch("app.retrain.Store") as constructor:
+            constructor.return_value.read.return_value=None
+            with self.assertRaises(SystemExit):main("missing-job")
+            constructor.assert_called_once_with("unused.db","postgresql://fixture:fixture@database.example.test/research",initialize=False)
+
+    def test_sqlite_child_still_initializes_its_local_schema(self):
+        from app.retrain import main
+        with patch.dict(os.environ,{"DATABASE_URL":"","PLATFORM_DB_PATH":"fixture.db"}),patch("app.retrain.Store") as constructor:
+            constructor.return_value.read.return_value=None
+            with self.assertRaises(SystemExit):main("missing-job")
+            constructor.assert_called_once_with("fixture.db","",initialize=True)
 
 
 ITEM={"venue":"COINDCX", "instrument_id":"PAPER_COIN", "timeframe":"15m"}

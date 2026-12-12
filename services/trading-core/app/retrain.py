@@ -7,7 +7,10 @@ from datetime import datetime, timezone
 
 
 def main(job_id):
-    store=Store(os.getenv("PLATFORM_DB_PATH","data/platform.db"),os.getenv("DATABASE_URL",""))
+    database_url=os.getenv("DATABASE_URL","")
+    # The parent already initialized the schema before queuing this job. Avoid
+    # repeated DDL/table locks when starting a read-heavy research subprocess.
+    store=Store(os.getenv("PLATFORM_DB_PATH","data/platform.db"),database_url,initialize=not bool(database_url))
     job=store.read("training_jobs",job_id)
     if not job or job["state"] != "RUNNING":
         raise SystemExit(2)

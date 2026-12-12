@@ -7,7 +7,7 @@ import json
 import os
 import sqlite3
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -209,10 +209,13 @@ class Store:
 
     @contextmanager
     def transaction(self, write: bool = True) -> Iterator[Transaction]:
-        with self.lock, self._connection() as connection:
+        # PostgreSQL MVCC readers must not queue behind a long writer in this
+        # process. Financial writers still share both locks; SQLite is unchanged.
+        guard=self.lock if write or not self.postgres else nullcontext()
+        with guard, self._connection() as connection:
             try:
                 if self.postgres:
-                    connection.execute("BEGIN")
+                    connection.execute("BEGIN" if write else "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
                     if write:
                         connection.execute("SELECT pg_advisory_xact_lock(74012639)")
                 else:

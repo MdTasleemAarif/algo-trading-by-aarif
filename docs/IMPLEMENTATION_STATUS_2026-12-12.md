@@ -46,6 +46,13 @@ Existing records and capital are preserved.
   during a large hosted import; a 500-row repair has bounded SQL round trips.
   Revision lookup uses the full candle identity, preventing two instruments
   with equal ingestion timestamps from sharing a correction.
+- PostgreSQL dashboard reads use concurrent, read-only repeatable snapshots.
+  They do not wait for the application's writer mutex. Financial writers keep
+  both the process mutex and the shared database advisory lock. SQLite keeps
+  its existing locking. Research subprocesses reuse the initialized PostgreSQL
+  schema instead of acquiring fresh table locks at startup. Dedicated CI
+  checks verify concurrent reads, snapshot consistency and rejected read-only
+  mutations, alongside the existing concurrent-money-write checks.
 
 ## Environment and Upstox renewal
 
