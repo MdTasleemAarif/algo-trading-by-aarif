@@ -44,6 +44,26 @@ class PostgresContracts(unittest.TestCase):
             with self.store.transaction() as tx:tx.put("money","broken",{"cash":"1000"});raise ValueError("rollback")
         self.assertIsNone(self.store.read("money","broken"))
 
+    def test_upstox_renewal_encrypts_credentials_and_fences_replicas(self):
+        from unittest.mock import patch
+        from cryptography.fernet import Fernet
+        from app.platform.upstox_auth import UpstoxAuthRenewal,managed_credential
+        from app.platform.venues import token_expiry
+        with patch.dict(os.environ,{'APP_ENCRYPTION_KEY':Fernet.generate_key().decode(),'UPSTOX_AUTO_TOKEN_RENEWAL_ENABLED':'false'}):
+            platform=TradingPlatform(self.store);renewal=UpstoxAuthRenewal(platform)
+            renewal.configure('disposable-ci-upstox-key','123456','JBSWY3DPEHPK3PXP',True,'ci-owner')
+            job=renewal._begin()
+            other=UpstoxAuthRenewal(platform)
+            with self.assertRaisesRegex(TradingError,'SERVICE_LEASE_HELD'):other._begin()
+            token='disposable-ci-renewed-token-never-real'
+            renewal._save(job,token,token_expiry(),'disposable-account-hash')
+            self.assertEqual(managed_credential(platform)['token'],token)
+            self.assertNotIn(token,canonical(self.store.list('broker_credentials')))
+            renewal.disable('ci-owner')
+            with self.assertRaisesRegex(TradingError,'FENCE_LOST'):renewal._save(job,token,token_expiry(),'disposable-account-hash')
+            renewal.lease.release()
+            self.assertEqual(self.store.list('live_orders'),[])
+
     def test_readers_run_during_a_writer_and_keep_a_consistent_snapshot(self):
         self.store.enable_pool(2)
         with self.store.transaction() as tx:tx.put("read-concurrency","value",{"value":0})

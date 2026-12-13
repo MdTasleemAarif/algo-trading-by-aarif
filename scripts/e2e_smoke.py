@@ -185,6 +185,21 @@ def main():
                     page.get_by_role("heading",name="Automation & security",exact=True).wait_for()
                     page.get_by_text("Renew Upstox PAPER market data access",exact=True).click()
                     checks["browser_analytics_token_defaults_read_only"] = page.get_by_label("Token type",exact=True).input_value()=="ANALYTICS" and page.get_by_label("Upstox access token",exact=True).get_attribute("type")=="password"
+                    page.get_by_text("One-time secure Upstox connection",exact=True).click()
+                    checks['browser_auto_auth_defaults_disabled']=not page.get_by_label('Enable automatic daily renewal for this app',exact=True).is_checked() and page.get_by_role('button',name='Save secure Upstox link',exact=True).is_disabled()
+                    for label in ('Upstox app API key','Upstox six-digit PIN','Upstox TOTP setup secret'):
+                        field=page.get_by_label(label,exact=True)
+                        assert field.get_attribute('type')=='password' and field.input_value()==''
+                    page.get_by_label('Upstox app API key',exact=True).fill('unit-browser-only-app-key')
+                    page.get_by_label('Upstox six-digit PIN',exact=True).fill('123456')
+                    page.get_by_label('Upstox TOTP setup secret',exact=True).fill('JBSWY3DPEHPK3PXP')
+                    page.get_by_label('Owner password',exact=True).fill('local-testing-only-2026')
+                    page.get_by_role('button',name='Save secure Upstox link',exact=True).click()
+                    page.wait_for_function("document.getElementById('upstox-auto-secret').value === ''")
+                    status=page.request.get(f'http://127.0.0.1:{web_port}/api/venues/UPSTOX/auto-auth').json()
+                    checks['browser_auto_auth_secure_setup_clears_secrets']=status['configured'] and not status['enabled'] and not status['token_valid'] and page.get_by_label('Upstox six-digit PIN',exact=True).input_value()==''
+                    assert page.request.get(f'http://127.0.0.1:{web_port}/api/live/status').json()['orders']==[]
+                    checks['browser_auto_auth_does_not_activate_live']=page.request.get(f'http://127.0.0.1:{web_port}/api/status').json()['mode']=='PAPER'
                     # Explicit display fixture only; no server research or trading record is changed.
                     fixture={"state":"COMPLETE","stage":"SYNTHETIC_UI_FIXTURE","results":[{"venue":"COINDCX","instrument_id":"UI_FIXTURE","state":"INSUFFICIENT_OR_NEGATIVE_EVIDENCE","trade_count":0,"net_pnl":0,"validation":{"blockers":["minimum_30_closed_holdout_trades"]}}]}
                     page.route("**/api/research/context-study",lambda route:route.fulfill(json=fixture))
@@ -198,7 +213,7 @@ def main():
                         page.screenshot(path=str(Path(args.screenshots)/"automation-security.png"),full_page=True)
                     page.get_by_label("Owner password",exact=True).fill("local-testing-only-2026")
                     page.get_by_role("button",name="Set up authenticator",exact=True).click()
-                    secret_view=page.locator("pre.json")
+                    secret_view=page.get_by_role('heading',name='Authenticator security',exact=True).locator('..').locator('pre.json')
                     secret_view.wait_for()
                     secret=secret_view.inner_text().strip()
                     sys.path.insert(0,str(ROOT/"services/trading-core"))

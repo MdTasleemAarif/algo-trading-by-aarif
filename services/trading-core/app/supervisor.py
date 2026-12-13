@@ -21,11 +21,14 @@ async def run(venue, once):
     venue_service=VenueService(platform)
     port = VenueBrokerPort(venue_service.adapter(venue),store)
     supervisor = ProtectionSupervisor(platform,port)
+    from app.platform.upstox_auth import UpstoxAuthRenewal
+    renewal=UpstoxAuthRenewal(platform)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT,signal.SIGTERM):
         loop.add_signal_handler(sig,stop.set)
     try:
+        if venue=='UPSTOX':await renewal.start()
         while not stop.is_set():
             try:
                 print(json.dumps(await supervisor.run_once()),flush=True)
@@ -53,6 +56,7 @@ async def run(venue, once):
             except asyncio.TimeoutError:
                 pass
     finally:
+        await renewal.stop()
         supervisor.leadership.release()
         await port.close()
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -19,23 +20,29 @@ class UpstoxAdapter(TradingVenueAdapter):
     BASE_URL = "https://api.upstox.com"
     HFT_BASE_URL = "https://api-hft.upstox.com"
 
-    def __init__(self, access_token: str, algo_name: str = "", timeout: float = 10.0, *, market_data_only: bool = False) -> None:
+    def __init__(self, access_token: str, algo_name: str = "", timeout: float = 10.0, *, market_data_only: bool = False, token_provider=None) -> None:
         self.access_token = access_token
         self.algo_name = algo_name
         self.market_data_only = market_data_only
+        self.token_provider = token_provider
         self.client = httpx.AsyncClient(timeout=timeout)
 
-    def _headers(self) -> dict[str, str]:
-        headers = {"Accept": "application/json", "Content-Type": "application/json", "Authorization": f"Bearer {self.access_token}"}
+    def _headers(self, token=None) -> dict[str, str]:
+        headers = {"Accept": "application/json", "Content-Type": "application/json", "Authorization": f"Bearer {self.access_token if token is None else token}"}
         if self.algo_name:
             headers["X-Algo-Name"] = self.algo_name
         return headers
+
+    async def _request_headers(self):
+        token=await asyncio.to_thread(self.token_provider) if self.token_provider else self.access_token
+        if not token:raise PermissionError('UPSTOX_AUTH_REQUIRED')
+        return self._headers(token)
 
     async def close(self) -> None:
         await self.client.aclose()
 
     async def health(self) -> dict[str, Any]:
-        if not self.access_token:
+        if not self.access_token and not self.token_provider:
             return {"venue": self.venue.value, "healthy": False, "reason": "missing_access_token"}
         try:
             if self.market_data_only:
@@ -44,13 +51,13 @@ class UpstoxAdapter(TradingVenueAdapter):
                 valid = any(Decimal(str(q.get("last_price",0))) > 0 for q in quotes.values())
                 return {"venue": self.venue.value, "healthy": valid, "status_code": 200,
                         "verified_endpoint":"MARKET_QUOTES", "account_auth_verified":False}
-            response = await self.client.get(f"{self.BASE_URL}/v2/user/profile", headers=self._headers())
+            response = await self.client.get(f"{self.BASE_URL}/v2/user/profile", headers=await self._request_headers())
             return {"venue": self.venue.value, "healthy": response.is_success, "status_code": response.status_code}
         except Exception as exc:
             return {"venue": self.venue.value, "healthy": False, "reason": type(exc).__name__}
 
     async def balances(self) -> dict[str, Decimal]:
-        response = await self.client.get(f"{self.BASE_URL}/v2/user/get-funds-and-margin", headers=self._headers())
+        response = await self.client.get(f"{self.BASE_URL}/v2/user/get-funds-and-margin", headers=await self._request_headers())
         response.raise_for_status()
         data = response.json(parse_float=Decimal).get("data", {})
         equity = data.get("equity", {})
@@ -59,7 +66,7 @@ class UpstoxAdapter(TradingVenueAdapter):
 
     async def static_ips(self) -> dict[str, Any]:
         """Read the user-level registered IPs without changing account state."""
-        response = await self.client.get(f"{self.BASE_URL}/v2/user/ip", headers=self._headers())
+        response = await self.client.get(f"{self.BASE_URL}/v2/user/ip", headers=await self._request_headers())
         response.raise_for_status()
         payload = response.json()
         data = payload.get("data", {}) if isinstance(payload, dict) else {}
@@ -91,7 +98,7 @@ class UpstoxAdapter(TradingVenueAdapter):
             "slice": False,
             "market_protection": -1 if plan.order_type == OrderType.MARKET else 0,
         }
-        response = await self.client.post(f"{self.HFT_BASE_URL}/v3/order/place", headers=self._headers(), json=payload)
+        response = await self.client.post(f"{self.HFT_BASE_URL}/v3/order/place", headers=await self._request_headers(), json=payload)
         raw = response.json(parse_float=Decimal)
         if not response.is_success:
             return OrderResult(plan.internal_order_id, plan.client_order_id, None, OrderStatus.REJECTED, raw)
@@ -106,7 +113,7 @@ class UpstoxAdapter(TradingVenueAdapter):
         self.require_mutation_authority("cancel", client_order_id or venue_order_id)
         if not self.algo_name:
             raise PermissionError("UPSTOX_ALGO_NAME_REQUIRED")
-        response = await self.client.delete(f"{self.HFT_BASE_URL}/v3/order/cancel", headers=self._headers(), params={"order_id": venue_order_id})
+        response = await self.client.delete(f"{self.HFT_BASE_URL}/v3/order/cancel", headers=await self._request_headers(), params={"order_id": venue_order_id})
         response.raise_for_status()
         return response.json(parse_float=Decimal)
 
@@ -118,24 +125,24 @@ class UpstoxAdapter(TradingVenueAdapter):
             params["tag"] = client_order_id[:40]
         if not params:
             return {"status": "unknown", "reason": "order_identifier_required"}
-        response = await self.client.get(f"{self.BASE_URL}/v2/order/history", headers=self._headers(), params=params)
+        response = await self.client.get(f"{self.BASE_URL}/v2/order/history", headers=await self._request_headers(), params=params)
         response.raise_for_status()
         return response.json(parse_float=Decimal)
 
     async def get_orders(self) -> list[dict[str, Any]]:
-        response = await self.client.get(f"{self.BASE_URL}/v2/order/retrieve-all", headers=self._headers())
+        response = await self.client.get(f"{self.BASE_URL}/v2/order/retrieve-all", headers=await self._request_headers())
         response.raise_for_status()
         payload = response.json(parse_float=Decimal)
         return payload.get("data", payload) if isinstance(payload, dict) else payload
 
     async def get_positions(self) -> list[dict[str, Any]]:
-        response = await self.client.get(f"{self.BASE_URL}/v2/portfolio/short-term-positions", headers=self._headers())
+        response = await self.client.get(f"{self.BASE_URL}/v2/portfolio/short-term-positions", headers=await self._request_headers())
         response.raise_for_status()
         payload = response.json(parse_float=Decimal)
         return payload.get("data", []) if isinstance(payload, dict) else payload
 
     async def get_market_status(self) -> dict[str, Any]:
-        response = await self.client.get(f"{self.BASE_URL}/v2/market/status/NSE", headers=self._headers())
+        response = await self.client.get(f"{self.BASE_URL}/v2/market/status/NSE", headers=await self._request_headers())
         response.raise_for_status()
         payload = response.json(parse_float=Decimal)
         return payload.get("data", payload) if isinstance(payload, dict) else {"status": "UNKNOWN"}
@@ -147,7 +154,7 @@ class UpstoxAdapter(TradingVenueAdapter):
             raise ValueError("Upstox full quote supports at most 500 instruments per request")
         response = await self.client.get(
             f"{self.BASE_URL}/v3/market-quote/quotes",
-            headers=self._headers(),
+            headers=await self._request_headers(),
             params={"instrument_key": ",".join(instrument_ids)},
         )
         response.raise_for_status()
@@ -186,7 +193,7 @@ class UpstoxAdapter(TradingVenueAdapter):
     async def search_instruments(self, query: str, records: int = 30) -> list[Instrument]:
         response = await self.client.get(
             f"{self.BASE_URL}/v2/instruments/search",
-            headers=self._headers(),
+            headers=await self._request_headers(),
             params={"query": query, "exchanges": "NSE", "segments": "EQ", "records": min(records, 30)},
         )
         response.raise_for_status()
@@ -228,7 +235,7 @@ class UpstoxAdapter(TradingVenueAdapter):
         td = to_date.isoformat() if isinstance(to_date, date) else str(to_date)
         key = quote(instrument_id, safe="")
         url = f"{self.BASE_URL}/v3/historical-candle/{key}/{unit}/{interval}/{td}/{fd}"
-        response = await self.client.get(url, headers=self._headers())
+        response = await self.client.get(url, headers=await self._request_headers())
         response.raise_for_status()
         return self._candles(response, instrument_id, timeframe)
 
@@ -240,7 +247,7 @@ class UpstoxAdapter(TradingVenueAdapter):
             raise ValueError(f"unsupported Upstox intraday timeframe: {timeframe}")
         unit, interval = mapping[timeframe]
         key = quote(instrument_id, safe="")
-        response = await self.client.get(f"{self.BASE_URL}/v3/historical-candle/intraday/{key}/{unit}/{interval}", headers=self._headers())
+        response = await self.client.get(f"{self.BASE_URL}/v3/historical-candle/intraday/{key}/{unit}/{interval}", headers=await self._request_headers())
         response.raise_for_status()
         return self._candles(response, instrument_id, timeframe)
 

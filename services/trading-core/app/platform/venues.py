@@ -37,14 +37,23 @@ class VenueService:
     def adapter(self, venue: str):
         if venue == "UPSTOX":
             credential = self.upstox_credential()
-            return UpstoxAdapter(credential["token"], os.getenv("UPSTOX_ALGO_NAME", ""),market_data_only=credential.get("credential_kind")=="ANALYTICS")
+            managed=credential.get('source') in {'SERVER_ENVIRONMENT','ENCRYPTED_AUTOMATIC_RENEWAL'}
+            return UpstoxAdapter(credential["token"], os.getenv("UPSTOX_ALGO_NAME", ""),market_data_only=credential.get("credential_kind")=="ANALYTICS",
+                                 token_provider=(lambda:self.upstox_trading_credential()['token']) if managed else None)
         if venue == "COINDCX":
             return CoinDCXAdapter(os.getenv("COINDCX_API_KEY", ""), os.getenv("COINDCX_API_SECRET", ""))
         raise TradingError("INVALID_VENUE")
 
     def upstox_credential(self):
         from app.platform.paper_credentials import upstox_credential
-        return upstox_credential(self.platform) or {"token": os.getenv("UPSTOX_ACCESS_TOKEN", ""),
+        paper=upstox_credential(self.platform)
+        if paper and paper.get('credential_kind')=='ANALYTICS':return paper
+        trading=self.upstox_trading_credential()
+        return trading if trading['source']=='ENCRYPTED_AUTOMATIC_RENEWAL' else paper or trading
+
+    def upstox_trading_credential(self):
+        from app.platform.upstox_auth import managed_credential
+        return managed_credential(self.platform) or {"token": os.getenv("UPSTOX_ACCESS_TOKEN", ""),
             "expires_at": os.getenv("UPSTOX_TOKEN_EXPIRES_AT", ""), "source": "SERVER_ENVIRONMENT","credential_kind":"DAILY"}
 
     async def throttle(self, venue: str) -> None:

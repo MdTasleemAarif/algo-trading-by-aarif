@@ -42,12 +42,15 @@ class FeedManager:
                     self.pipeline.drain(1000)
                 async def gap(reason):
                     for item in items:self.pipeline.mark_gap(venue,item["instrument_id"],reason)
-                source = upstox_source(items,events,gap,access_token=self.venues.upstox_credential()["token"]) if venue=="UPSTOX" else coin_source(items,events,gap)
+                token=(await asyncio.to_thread(self.venues.upstox_credential))['token'] if venue=='UPSTOX' else None
+                source = upstox_source(items,events,gap,access_token=token) if venue=="UPSTOX" else coin_source(items,events,gap)
                 source_task=asyncio.create_task(source)
                 while not source_task.done() and not self.stop_event.is_set():
                     lease.acquire()
                     try:await asyncio.wait_for(asyncio.shield(source_task),3)
                     except asyncio.TimeoutError:pass
+                    if venue=='UPSTOX' and (await asyncio.to_thread(self.venues.upstox_credential))['token']!=token:
+                        raise TradingError('UPSTOX_STREAM_CREDENTIAL_CHANGED')
                     self.pipeline.drain(500)
                     self.pipeline.prune()
                 if source_task.done():await source_task

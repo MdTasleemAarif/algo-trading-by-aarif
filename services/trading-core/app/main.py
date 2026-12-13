@@ -47,6 +47,18 @@ class PaperTokenRequest(Strict):
     credential_kind: Literal["DAILY","ANALYTICS"] = "DAILY"
 
 
+class BrokerAuthAction(Strict):
+    password: SecretStr = Field(min_length=1, max_length=1024)
+    otp: str = Field(default="", max_length=6)
+
+
+class UpstoxAutoAuthRequest(BrokerAuthAction):
+    api_key: SecretStr = Field(min_length=8, max_length=200)
+    pin: SecretStr = Field(min_length=6, max_length=6)
+    totp_secret: SecretStr = Field(min_length=16, max_length=160)
+    enabled: bool = False
+
+
 class InstrumentRequest(Strict):
     venue: VenueName
     instrument_id: str = Field(min_length=1, max_length=150)
@@ -212,18 +224,22 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
     feeds=FeedManager(platform,venues)
     from app.platform.context_study import ContextStudy
     context_study=ContextStudy(platform,venues)
+    from app.platform.upstox_auth import UpstoxAuthRenewal
+    upstox_auth=UpstoxAuthRenewal(platform)
 
     @asynccontextmanager
     async def lifespan(application):
         try:
             reconciliation = platform.reconcile()
             if start_worker and reconciliation["healthy"]:
+                await upstox_auth.start()
                 await worker.start()
                 await feeds.start()
             yield
         finally:
             try:
                 await context_study.stop()
+                await upstox_auth.stop()
                 await paper_setup.stop()
                 await worker.stop()
                 await feeds.stop()
@@ -233,6 +249,7 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
 
     app = FastAPI(title="Arixa Trading Research Platform", version="5.0.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.platform, app.state.auth, app.state.worker = platform, auth, worker
+    app.state.upstox_auth=upstox_auth
 
     @app.exception_handler(TradingError)
     async def trading_error(request: Request, exc: TradingError):
@@ -482,6 +499,29 @@ def create_app(store: Store | None = None, start_worker: bool = True) -> FastAPI
             raise HTTPException(403, "Reauthentication failed")
         from app.platform.paper_credentials import save_upstox_token
         return await save_upstox_token(platform, body.access_token.get_secret_value(), body.expires_at, user["username"], body.credential_kind)
+
+    @app.get("/venues/UPSTOX/auto-auth")
+    def upstox_auto_auth_status(user=Depends(owner)):
+        if user.get('role')!='owner':raise HTTPException(403,'Owner permission required')
+        return upstox_auth.status()
+
+    @app.post("/venues/UPSTOX/auto-auth/configure")
+    def upstox_auto_auth_configure(body: UpstoxAutoAuthRequest, user=Depends(owner)):
+        if not auth.reauthenticate(user["username"],body.password.get_secret_value(),body.otp):
+            raise HTTPException(403,"Reauthentication failed")
+        return upstox_auth.configure(body.api_key.get_secret_value(),body.pin.get_secret_value(),body.totp_secret.get_secret_value(),body.enabled,user["username"])
+
+    @app.post("/venues/UPSTOX/auto-auth/disable")
+    def upstox_auto_auth_disable(body: BrokerAuthAction, user=Depends(owner)):
+        if not auth.reauthenticate(user["username"],body.password.get_secret_value(),body.otp):
+            raise HTTPException(403,"Reauthentication failed")
+        return upstox_auth.disable(user["username"])
+
+    @app.post("/venues/UPSTOX/auto-auth/renew")
+    async def upstox_auto_auth_renew(body: BrokerAuthAction, user=Depends(owner)):
+        if not await asyncio.to_thread(auth.reauthenticate,user["username"],body.password.get_secret_value(),body.otp):
+            raise HTTPException(403,"Reauthentication failed")
+        return await upstox_auth.run_once()
 
     @app.post("/venues/{venue}/sync")
     async def venue_sync(venue: VenueName, user=Depends(owner)):

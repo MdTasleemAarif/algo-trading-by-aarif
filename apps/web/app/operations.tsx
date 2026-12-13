@@ -34,11 +34,18 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
   const [paperTokenKind,setPaperTokenKind]=useState('ANALYTICS');
   const [tokenHealth,setTokenHealth]=useState<Row>({});
   const [study,setStudy]=useState<Row>({});
+  const [autoAuth,setAutoAuth]=useState<Row>({});
+  const [brokerKey,setBrokerKey]=useState('');
+  const [brokerPin,setBrokerPin]=useState('');
+  const [brokerTotpSecret,setBrokerTotpSecret]=useState('');
+  const [autoAuthEnabled,setAutoAuthEnabled]=useState(false);
+  const [authOpen,setAuthOpen]=useState(false);
   const loaded = useRef(false);
 
   async function refresh() {
-    const [l,w,m,s,v]=await Promise.all([api('/live/status'),api('/automation/status'),api('/auth/mfa/status'),api('/research/context-study'),api('/venues/status')]);
+    const [l,w,m,s,v,a]=await Promise.all([api('/live/status'),api('/automation/status'),api('/auth/mfa/status'),api('/research/context-study'),api('/venues/status'),api('/venues/UPSTOX/auto-auth')]);
     setLive(l);setWorker(w);setMfa(m);
+    setAutoAuth(a);
     setStudy(s);setTokenHealth(v.items?.find((item:Row)=>item.venue==='UPSTOX')??{});
     if (!loaded.current) {
       setEnabled(Boolean(w.configuration?.enabled));
@@ -47,6 +54,18 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
     }
   }
   useEffect(()=>{ refresh().catch(e=>setError(e.message)); },[api]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{
+    if(!authOpen)return;
+    let active=true;
+    let timer:ReturnType<typeof setTimeout>;
+    async function poll(){
+      try{const status=await api('/venues/UPSTOX/auto-auth');if(active)setAutoAuth(status);}
+      catch(e){if(active)setError(e instanceof Error?e.message:'Connection status unavailable');}
+      if(active)timer=setTimeout(poll,30000);
+    }
+    poll();
+    return()=>{active=false;clearTimeout(timer);};
+  },[api,authOpen]);
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -79,6 +98,33 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
 
   return <>
     {error && <div role="alert" className="error">{error}</div>}
+    <section className="card section">
+      <h2>Upstox automatic token renewal</h2>
+      <p>Link your individual Upstox app once. The backend can generate a new daily trading token after expiry, store it encrypted, and use it without daily .env edits or a restart. Your backend must stay running.</p>
+      <p role="status">Connection: {text(autoAuth.state??'Loading')}. Renewal {autoAuth.enabled?'enabled':'disabled'}. {autoAuth.expires_at?`Token expires ${text(autoAuth.expires_at)}.`:''}</p>
+      {autoAuth.reason!=null && <p className="notice warn">Renewal needs attention: {text(autoAuth.reason)}. Recheck your Upstox setup before linking again.</p>}
+      <details onToggle={e=>setAuthOpen(e.currentTarget.open)}><summary>One-time secure Upstox connection</summary>
+        <p className="small muted">Enable TOTP in your Upstox account first. Enter its Base32 setup secret, not the changing six-digit code. This is separate from your dashboard authenticator. Generating a token revokes the app's previous token. Changing the link requires no active Upstox live jobs or positions.</p>
+        <form onSubmit={async e=>{
+          e.preventDefault();
+          try{const saved=await run('/venues/UPSTOX/auto-auth/configure',{api_key:brokerKey,pin:brokerPin,totp_secret:brokerTotpSecret,enabled:autoAuthEnabled,password,otp});if(saved)setAutoAuth(saved);}
+          finally{setBrokerKey('');setBrokerPin('');setBrokerTotpSecret('');setAutoAuthEnabled(false);}
+        }}>
+          <label htmlFor="upstox-auto-key">Upstox app API key</label><input id="upstox-auto-key" type="password" autoComplete="off" value={brokerKey} onChange={e=>setBrokerKey(e.target.value)} required/>
+          <label htmlFor="upstox-auto-pin">Upstox six-digit PIN</label><input id="upstox-auto-pin" type="password" inputMode="numeric" autoComplete="off" minLength={6} maxLength={6} pattern="[0-9]{6}" value={brokerPin} onChange={e=>setBrokerPin(e.target.value)} required/>
+          <label htmlFor="upstox-auto-secret">Upstox TOTP setup secret</label><input id="upstox-auto-secret" type="password" autoComplete="off" value={brokerTotpSecret} onChange={e=>setBrokerTotpSecret(e.target.value)} required/>
+          <label><input type="checkbox" style={{width:'auto'}} checked={autoAuthEnabled} onChange={e=>setAutoAuthEnabled(e.target.checked)}/> Enable automatic daily renewal for this app</label>
+          <p className="small muted">Use your owner password and, when enabled, a fresh dashboard authenticator code in the security section below. Broker secrets are never displayed after saving. Do not share them in chat or commit them to GitHub.</p>
+          <button disabled={busy||!password||!brokerKey||brokerPin.length!==6||!brokerTotpSecret}>Save secure Upstox link</button>
+        </form>
+        <div className="actions section">
+          <button disabled={busy||!password||!autoAuth.enabled} onClick={async()=>{const status=await run('/venues/UPSTOX/auto-auth/renew',{password,otp});if(status)setAutoAuth(status);}}>Check renewal now</button>
+          <button disabled={busy||!password||!autoAuth.enabled} onClick={async()=>{const status=await run('/venues/UPSTOX/auto-auth/disable',{password,otp});if(status)setAutoAuth(status);}}>Disable automatic renewal</button>
+        </div>
+        <p className="small muted">A valid managed token is retained until expiry. Failed login credentials stop renewal for owner review; temporary failures have a limited retry policy. Linking does not activate real trading. PAPER Analytics credentials and all live authorization, risk and broker checks remain separate.</p>
+        <p className="small muted"><a href="https://upstox.com/developer/api-documentation/get-token/#via-totp" target="_blank" rel="noreferrer">Official Upstox PIN/TOTP token API</a></p>
+      </details>
+    </section>
     {mode === 'PAPER' && <section className="card section">
       <div className="cardhead"><h2>Automatic paper trading</h2><span className="pill amber">{configuration.enabled ? 'ENABLED' : 'OFF'}</span></div>
       <p>Prepare market history, train a strategy, run a backtest, and start automatic decisions using virtual money. A trade is taken only when the signal and risk checks pass.</p>
