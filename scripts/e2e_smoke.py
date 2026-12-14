@@ -190,9 +190,71 @@ def main():
                     for label in ('Upstox app API key','Upstox six-digit PIN','Upstox TOTP setup secret'):
                         field=page.get_by_label(label,exact=True)
                         assert field.get_attribute('type')=='password' and field.input_value()==''
+                    # Synthetic Google Authenticator export; never real QR data.
+                    import base64
+                    sys.path.insert(0,str(ROOT/'services/trading-core'))
+                    from app.platform.security import totp
+                    qr_path=ROOT/'apps/web/tests/fixtures/upstox-test-only-qr.png'
+                    qr_data='data:image/png;base64,'+base64.b64encode(qr_path.read_bytes()).decode()
+                    qr_secret='GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
+                    qr_requests=[]
+                    def observe_qr(request):qr_requests.append((request.method,request.url,request.post_data or ''))
+                    page.on('request',observe_qr)
+                    page.evaluate('''async(data)=>{
+                      const image=new Image();image.src=data;await image.decode();
+                      const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;
+                      const context=canvas.getContext('2d');context.drawImage(image,0,0);
+                      window.__qrTestCanvas=canvas;
+                      navigator.mediaDevices.getUserMedia=async()=>{
+                        const stream=canvas.captureStream(5);
+                        const ticker=setInterval(()=>context.drawImage(image,0,0),100);
+                        for(const track of stream.getTracks()){const stop=track.stop.bind(track);track.stop=()=>{clearInterval(ticker);stop();};}
+                        window.__qrTestStream=stream;return stream;
+                      };
+                    }''',qr_data)
+                    page.get_by_role('button',name='Scan Upstox QR with camera',exact=True).click()
+                    try:page.get_by_text('Upstox QR found.',exact=False).wait_for(timeout=20000)
+                    except Exception:
+                        print(json.dumps({'stage':'synthetic_qr_camera','alerts':page.get_by_role('alert').all_text_contents(),'video':page.evaluate('''()=>{const v=document.querySelector('video');return v?{readyState:v.readyState,width:v.videoWidth,height:v.videoHeight,active:Boolean(v.srcObject?.active)}:null;}'''),'page_errors':page_errors}),flush=True)
+                        if args.screenshots:page.screenshot(path=str(Path(args.screenshots)/'failed-synthetic-qr.png'),full_page=True)
+                        raise
+                    assert page.evaluate('window.__qrTestStream.getTracks().every(t=>t.readyState === "ended")')
+                    assert page.get_by_label('Upstox TOTP setup secret',exact=True).input_value()==''
+                    current_counter=int(time.time())//30
+                    accepted_codes={totp(qr_secret,current_counter+delta) for delta in (-1,0,1)}
+                    wrong_code=next(f'{number:06}' for number in range(10) if f'{number:06}' not in accepted_codes)
+                    page.get_by_label('Current Upstox Google Authenticator code',exact=True).fill(wrong_code)
+                    page.get_by_role('button',name='Verify and fill Upstox setup secret',exact=True).click()
+                    page.get_by_text('The code did not match.',exact=False).wait_for()
+                    assert page.get_by_label('Upstox TOTP setup secret',exact=True).input_value()==''
+                    page.get_by_label('Current Upstox Google Authenticator code',exact=True).fill(totp(qr_secret,int(time.time())//30))
+                    page.get_by_role('button',name='Verify and fill Upstox setup secret',exact=True).click()
+                    page.wait_for_function("document.getElementById('upstox-auto-secret').value !== ''")
+                    checks['browser_qr_camera_reads_export_and_verifies_code']=page.get_by_label('Upstox TOTP setup secret',exact=True).input_value()==qr_secret
+                    checks['browser_qr_stops_camera_after_read']=page.evaluate('window.__qrTestStream.getTracks().every(t=>t.readyState === "ended")')
+                    # A permission response arriving after the panel closes is cleaned up.
+                    page.evaluate('''()=>{navigator.mediaDevices.getUserMedia=()=>new Promise(resolve=>{window.__lateQrCamera=()=>{const stream=window.__qrTestCanvas.captureStream(5);window.__qrTestStream=stream;resolve(stream);};});}''')
+                    page.get_by_role('button',name='Scan Upstox QR with camera',exact=True).click()
+                    page.wait_for_function('typeof window.__lateQrCamera === "function"')
+                    page.get_by_text('One-time secure Upstox connection',exact=True).click()
+                    page.evaluate('window.__lateQrCamera()')
+                    page.wait_for_function('window.__qrTestStream.getTracks().every(t=>t.readyState === "ended")')
+                    checks['browser_qr_cleans_up_late_camera_permission']=True
+                    page.get_by_text('One-time secure Upstox connection',exact=True).click()
+                    page.evaluate('''()=>{navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('Synthetic permission denial','NotAllowedError');};}''')
+                    page.get_by_role('button',name='Scan Upstox QR with camera',exact=True).click()
+                    page.get_by_text('Camera access was unavailable or denied.',exact=False).wait_for()
+                    checks['browser_qr_camera_denial_has_file_fallback']=True
+                    page.get_by_label('Or choose a private Upstox QR image',exact=True).set_input_files(str(qr_path))
+                    page.get_by_text('Upstox QR found.',exact=False).wait_for()
+                    page.get_by_label('Current Upstox Google Authenticator code',exact=True).fill(totp(qr_secret,int(time.time())//30))
+                    page.get_by_role('button',name='Verify and fill Upstox setup secret',exact=True).click()
+                    page.wait_for_function("document.getElementById('upstox-auto-secret').value !== ''")
+                    checks['browser_qr_private_image_fills_verified_secret']=page.get_by_label('Upstox TOTP setup secret',exact=True).input_value()==qr_secret and page.get_by_label('Or choose a private Upstox QR image',exact=True).input_value()==''
+                    page.remove_listener('request',observe_qr)
+                    checks['browser_qr_image_payload_and_code_stay_local']=all(method in {'GET','HEAD'} and not body and not any(value in url for value in ('otpauth-migration:',qr_secret,'data:image/png')) for method,url,body in qr_requests)
                     page.get_by_label('Upstox app API key',exact=True).fill('unit-browser-only-app-key')
                     page.get_by_label('Upstox six-digit PIN',exact=True).fill('123456')
-                    page.get_by_label('Upstox TOTP setup secret',exact=True).fill('JBSWY3DPEHPK3PXP')
                     page.get_by_label('Owner password',exact=True).fill('local-testing-only-2026')
                     page.get_by_role('button',name='Save secure Upstox link',exact=True).click()
                     page.wait_for_function("document.getElementById('upstox-auto-secret').value === ''")

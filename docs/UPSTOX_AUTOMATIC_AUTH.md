@@ -14,7 +14,7 @@ a replacement after token expiry; it does not extend the old token's expiry.
    Upstox's [official setup guide](https://upstox.com/help-center/t-260346/)
    uses **Profile → Time-based OTP (TOTP) → Enable TOTP**, followed by the
    mobile OTP and authenticator setup. Keep the setup QR/secret private.
-2. In this dashboard, open **Operations → Upstox automatic token renewal →
+2. In this dashboard, open **Automation & security → Upstox automatic token renewal →
    One-time secure Upstox connection**.
 3. Enter your individual app's API key, six-digit Upstox PIN, and the Base32
    TOTP setup secret associated with your Upstox account. This secret is not
@@ -41,6 +41,39 @@ settings and tokens are encrypted using the existing persistent
 Keep that key and your encrypted database backups safe; changing or losing it
 requires relinking the connection. Local and AWS databases are separate, so
 configure the connection on the backend you intend to keep running.
+
+## Already using Google Authenticator without a saved setup key
+
+You do not need to reset working Upstox TOTP or recover an old screenshot.
+Use the dashboard's private QR importer:
+
+1. On your phone, open Google Authenticator's menu, then **Transfer codes/accounts
+   → Export codes/accounts**. Unlock your phone. Select **only Upstox** and tap
+   **Next**. Google's [transfer instructions](https://support.google.com/accounts/answer/1066447)
+   describe this export screen. Keep its QR private.
+2. Open **One-time secure Upstox connection** in the trading dashboard. Choose
+   **Scan Upstox QR with camera**, allow camera access, and show the phone's QR
+   to your laptop camera. A locally saved PNG/JPEG/WebP image is also supported.
+3. Enter the current six-digit **Upstox** code from Google Authenticator in the
+   importer's verification field. Click **Verify and fill Upstox setup secret**.
+   The key fills the masked setup-secret field only after a code matches.
+4. Complete the API key, Upstox PIN and dashboard owner authorization. Enable
+   renewal and save the link. Check the resulting connection status.
+
+QR decoding and this code check run on your device. Images, export payloads and
+verification codes are not uploaded. The extracted Upstox key is sent to the
+authenticated backend only when you explicitly save the secure link. It is not
+stored in browser storage. Do not send any QR, setup key or changing code in chat
+or use a public QR decoder. The camera stops after scanning, on closing the
+connection panel, and when the page is hidden. Closing the panel before a camera
+permission response arrives also stops the resulting camera stream.
+
+The importer accepts standard Upstox TOTP setup QR codes and single-account
+Google Authenticator exports, with SHA1, six digits and a 30-second interval.
+Other issuers, mixed accounts, multipart exports, HOTP and unsupported parameters
+are rejected. The local verifier allows one adjacent 30-second clock step;
+keep the phone and computer clocks synchronized. A local code match is not a
+broker-login verification: successful backend renewal still must be observed.
 
 ## Optional server environment setup
 

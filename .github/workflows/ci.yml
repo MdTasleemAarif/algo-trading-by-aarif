@@ -78,6 +78,9 @@ jobs:
         if: matrix.app == 'web'
         run: node --check ../../scripts/run_web.mjs
       - run: npm ci
+      - name: Verify private Upstox QR parser and local authenticator checks
+        if: matrix.app == 'web'
+        run: npm run test:qr
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: '1'

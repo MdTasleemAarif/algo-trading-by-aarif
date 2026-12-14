@@ -1,5 +1,6 @@
 'use client';
 import { FormEvent, useEffect, useRef, useState } from 'react';
+import UpstoxQr from './upstox-qr';
 type Row = Record<string, unknown>;
 type Api = (path: string, body?: unknown) => Promise<any>;
 const text = (value: unknown) => value == null ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
@@ -40,6 +41,7 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
   const [brokerTotpSecret,setBrokerTotpSecret]=useState('');
   const [autoAuthEnabled,setAutoAuthEnabled]=useState(false);
   const [authOpen,setAuthOpen]=useState(false);
+  const [qrRevision,setQrRevision]=useState(0);
   const loaded = useRef(false);
 
   async function refresh() {
@@ -105,10 +107,11 @@ export default function Operations({ api, instruments, mode, onRecovery }: { api
       {autoAuth.reason!=null && <p className="notice warn">Renewal needs attention: {text(autoAuth.reason)}. Recheck your Upstox setup before linking again.</p>}
       <details onToggle={e=>setAuthOpen(e.currentTarget.open)}><summary>One-time secure Upstox connection</summary>
         <p className="small muted">Enable TOTP in your Upstox account first. Enter its Base32 setup secret, not the changing six-digit code. This is separate from your dashboard authenticator. Generating a token revokes the app's previous token. Changing the link requires no active Upstox live jobs or positions.</p>
+        {authOpen&&<UpstoxQr key={qrRevision} onSecret={setBrokerTotpSecret} disabled={busy}/>}
         <form onSubmit={async e=>{
           e.preventDefault();
           try{const saved=await run('/venues/UPSTOX/auto-auth/configure',{api_key:brokerKey,pin:brokerPin,totp_secret:brokerTotpSecret,enabled:autoAuthEnabled,password,otp});if(saved)setAutoAuth(saved);}
-          finally{setBrokerKey('');setBrokerPin('');setBrokerTotpSecret('');setAutoAuthEnabled(false);}
+          finally{setBrokerKey('');setBrokerPin('');setBrokerTotpSecret('');setAutoAuthEnabled(false);setQrRevision(value=>value+1);}
         }}>
           <label htmlFor="upstox-auto-key">Upstox app API key</label><input id="upstox-auto-key" type="password" autoComplete="off" value={brokerKey} onChange={e=>setBrokerKey(e.target.value)} required/>
           <label htmlFor="upstox-auto-pin">Upstox six-digit PIN</label><input id="upstox-auto-pin" type="password" inputMode="numeric" autoComplete="off" minLength={6} maxLength={6} pattern="[0-9]{6}" value={brokerPin} onChange={e=>setBrokerPin(e.target.value)} required/>
